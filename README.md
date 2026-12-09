@@ -249,6 +249,58 @@ Every push to `main` can redeploy automatically (enable **Auto Deploy** and copy
 the webhook URL into GitHub → Settings → Webhooks if you prefer that over the
 GitHub App).
 
+## Alternative: two Applications (separate domains)
+
+If you prefer `databunk.studentalumni.ai` (web) and
+`databunk-api.studentalumni.ai` (API) as two separate Dokploy services, create
+two **Application** services from the same repo instead of the Compose service.
+
+### Frontend Application
+
+| Setting           | Value                                                    |
+| ----------------- | -------------------------------------------------------- |
+| Build Type        | Dockerfile                                               |
+| Build Path        | `/apps/mobile`                                           |
+| Dockerfile        | `Dockerfile`                                             |
+| Docker Context Path | *(empty — defaults to the Dockerfile's folder)*        |
+| Domain port       | `80`                                                     |
+
+Then in **Environment → Build Time Arguments** add:
+
+```env
+EXPO_PUBLIC_API_URL=https://databunk-api.studentalumni.ai/api
+```
+
+This has to be a **build argument**, not a runtime variable: Expo bakes the API
+URL into the static bundle during `expo export`. Changing it requires a redeploy.
+
+### Backend Application
+
+| Setting           | Value                                                    |
+| ----------------- | -------------------------------------------------------- |
+| Build Type        | Dockerfile                                               |
+| Build Path        | `/apps/api`                                              |
+| Dockerfile        | `Dockerfile`                                             |
+| Docker Context Path | *(empty — defaults to the Dockerfile's folder)*        |
+| Domain port       | `3000`                                                   |
+
+Runtime **Environment**:
+
+```env
+DATABASE_URL=postgresql://databunk-user:<password>@databunk-app-1mnejo:5432/databunk-db
+CORS_ORIGIN=https://databunk.studentalumni.ai
+TRUST_PROXY=1
+```
+
+The API container runs `prisma migrate deploy` on start. Both Applications are
+attached to `dokploy-network` automatically, so the API can resolve the Dokploy
+database hostname.
+
+> **Build error: `COPY ... "/package-lock.json": not found`** means the Build
+> Path is still `/`. It must be `/apps/mobile` for the frontend and `/apps/api`
+> for the backend; each of those folders has its own `package-lock.json`,
+> `Dockerfile` and (for the frontend) `nginx.conf`.
+
 ### Rebuilding after copy changes
 
 `content.ts` is compiled into the web bundle, so editing copy needs a rebuild:
