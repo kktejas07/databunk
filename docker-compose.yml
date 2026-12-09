@@ -1,27 +1,13 @@
 name: databunk
 
-services:
-  db:
-    image: postgres:16-alpine
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-databunk}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your environment}
-      POSTGRES_DB: ${POSTGRES_DB:-databunk}
-    volumes:
-      - db-data:/var/lib/postgresql/data
-    healthcheck:
-      test:
-        [
-          'CMD-SHELL',
-          'pg_isready -U ${POSTGRES_USER:-databunk} -d ${POSTGRES_DB:-databunk}',
-        ]
-      interval: 5s
-      timeout: 5s
-      retries: 20
-    networks:
-      - internal
+# Databunk runs on Dokploy with an existing PostgreSQL database.
+# Set DATABASE_URL in Dokploy's Environment tab, for example:
+#   postgresql://databunk-user:<password>@databunk-app-1mnejo:5432/databunk-db
+#
+# Both services join "dokploy-network" so the API can resolve the database
+# container and Traefik can route your domain to the web container.
 
+services:
   api:
     build:
       context: ./apps/api
@@ -29,13 +15,10 @@ services:
     environment:
       NODE_ENV: production
       PORT: 3000
-      DATABASE_URL: postgresql://${POSTGRES_USER:-databunk}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-databunk}?schema=public
+      DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL to your Postgres connection string}
       CORS_ORIGIN: ${CORS_ORIGIN:-*}
       TRUST_PROXY: ${TRUST_PROXY:-1}
       RUN_MIGRATIONS: 'true'
-    depends_on:
-      db:
-        condition: service_healthy
     expose:
       - '3000'
     healthcheck:
@@ -51,7 +34,12 @@ services:
       retries: 5
       start_period: 30s
     networks:
-      - internal
+      internal:
+        # Stable alias for nginx. Avoids clashing with other apps that also
+        # have a service called "api" on the shared dokploy-network.
+        aliases:
+          - databunk-api
+      dokploy-network: {}
 
   web:
     build:
@@ -62,8 +50,8 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    # Dokploy routes your domain straight to port 80 over the compose network.
-    # The localhost publishing is only for debugging on the VPS.
+    # Dokploy routes your domain to port 80 over the compose network, so this
+    # host mapping is only for debugging on the VPS (localhost:8080).
     ports:
       - '127.0.0.1:${WEB_PORT:-8080}:80'
     healthcheck:
@@ -73,10 +61,10 @@ services:
       retries: 5
     networks:
       - internal
-
-volumes:
-  db-data:
+      - dokploy-network
 
 networks:
   internal:
     driver: bridge
+  dokploy-network:
+    external: true

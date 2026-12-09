@@ -4,8 +4,8 @@ A production-ready "coming soon" page with a real full stack:
 
 - **Frontend** — React Native app built with [Expo](https://expo.dev). The same code runs on iOS, Android and in the browser.
 - **Backend** — Node.js + [Express 5](https://expressjs.com) REST API (TypeScript).
-- **Database** — PostgreSQL 16 via [Prisma](https://www.prisma.io).
-- **Deployment** — one `docker-compose.yml` built for [Dokploy](https://dokploy.com) on a VPS.
+- **Database** — PostgreSQL via [Prisma](https://www.prisma.io). Use the database you created in Dokploy (or any Postgres).
+- **Deployment** — `docker-compose.yml` with two services (`api` + `web`) for [Dokploy](https://dokploy.com); the database is a Dokploy-managed service.
 
 The page shows the brand, a launch countdown, a live "people waiting" counter and an
 email waitlist. Every signup is stored in PostgreSQL.
@@ -19,10 +19,10 @@ email waitlist. Every signup is stored in PostgreSQL.
 Browser / phone
       │
       ▼
-┌──────────────┐   /api/*    ┌──────────────┐   SQL    ┌──────────────┐
-│  web (nginx) │ ──────────► │  api (Express│ ───────► │  db (Postgres│
-│  Expo web    │             │  + Prisma)   │          │  16)         │
-└──────────────┘             └──────────────┘          └──────────────┘
+┌──────────────┐   /api/*    ┌──────────────┐   SQL    ┌──────────────────┐
+│  web (nginx) │ ──────────► │  api (Express│ ───────► │ Postgres         │
+│  Expo web    │             │  + Prisma)   │          │ (Dokploy-managed)│
+└──────────────┘             └──────────────┘          └──────────────────┘
 ```
 
 ## Repository layout
@@ -40,37 +40,34 @@ Browser / phone
 │     ├─ src/components/    # BrandMark, Countdown, WaitlistForm, WaitingCount
 │     ├─ nginx.conf         # serves the web build and proxies /api
 │     └─ Dockerfile
-├─ docker-compose.yml       # what Dokploy runs (db + api + web)
+├─ docker-compose.yml       # what Dokploy runs (api + web; uses your Postgres)
 ├─ .env.example
 └─ package.json             # convenience scripts
 ```
 
 ## Local development
 
-### Option A — everything in Docker (closest to production)
+### Option A — API and app with npm (recommended)
+
+1. **Start PostgreSQL** however you like. Easiest with Docker:
 
 ```bash
-cp .env.example .env          # then edit POSTGRES_PASSWORD
-docker compose up --build
-open http://localhost:8080
+docker run -d --name databunk-local-db -p 5432:5432 \
+  -e POSTGRES_USER=databunk -e POSTGRES_PASSWORD=databunk \
+  -e POSTGRES_DB=databunk postgres:16-alpine
 ```
 
-The API runs migrations automatically on boot. The waitlist is stored in the
-`db-data` Docker volume.
-
-### Option B — run the API and app separately (fast iteration)
-
-1. **Start PostgreSQL** (any local instance works), then:
+2. **Start the API**:
 
 ```bash
 cd apps/api
-cp .env.example .env          # point DATABASE_URL at your local Postgres
+cp .env.example .env          # DATABASE_URL=postgresql://databunk:databunk@localhost:5432/databunk?schema=public
 npm install
 npx prisma migrate deploy
 npm run dev                   # http://localhost:3000
 ```
 
-2. **Start the app** in another terminal:
+3. **Start the app** in another terminal:
 
 ```bash
 cd apps/mobile
@@ -83,6 +80,19 @@ npm run web                   # http://localhost:8081
 > Running on a real phone? `localhost` points at the phone. Set
 > `EXPO_PUBLIC_API_URL` to your machine's LAN IP (e.g. `http://192.168.1.20:3000/api`)
 > or to the deployed URL. The API has CORS open by default for this reason.
+
+### Option B — full Docker stack (production-like)
+
+The compose file targets the server: it expects an external `dokploy-network`
+and a `DATABASE_URL` reachable from containers. To try it locally:
+
+```bash
+docker network create dokploy-network 2>/dev/null || true
+# macOS: host.docker.internal reaches a Postgres running on your machine
+DATABASE_URL='postgresql://databunk:databunk@host.docker.internal:5432/databunk' \
+  docker compose up --build
+open http://localhost:8080
+```
 
 ## API
 
@@ -130,15 +140,13 @@ Colours and fonts are in `apps/mobile/src/theme.ts`.
 
 ## Environment variables
 
-| Variable            | Where        | Default        | Notes                                            |
-| ------------------- | ------------ | -------------- | ------------------------------------------------ |
-| `POSTGRES_USER`     | db / compose | `databunk`     |                                                  |
-| `POSTGRES_PASSWORD` | db / compose | **required**   | Keep it URL-safe; it is embedded in `DATABASE_URL` |
-| `POSTGRES_DB`       | db / compose | `databunk`     |                                                  |
-| `WEB_PORT`          | compose      | `8080`         | Localhost-only debug port on the VPS             |
-| `CORS_ORIGIN`       | api          | `*`            | Comma-separated origins, or `*`                  |
-| `TRUST_PROXY`       | api          | `1`            | Needed for correct client IPs behind Traefik     |
-| `EXPO_PUBLIC_API_URL` | web build  | `/api`         | Baked in at build time                           |
+| Variable              | Where       | Default      | Notes                                                     |
+| --------------------- | ----------- | ------------ | --------------------------------------------------------- |
+| `DATABASE_URL`        | api         | **required** | Postgres connection string (Dokploy's "Internal Connection") |
+| `WEB_PORT`            | compose     | `8080`       | Localhost-only debug port on the VPS                      |
+| `CORS_ORIGIN`         | api         | `*`          | Comma-separated origins, or `*`                           |
+| `TRUST_PROXY`         | api         | `1`          | Needed for correct client IPs behind Traefik              |
+| `EXPO_PUBLIC_API_URL` | web build   | `/api`       | Baked in at build time                                    |
 
 ---
 
@@ -165,30 +173,42 @@ git remote add origin https://github.com/kktejas07/databunk.git
 git push -u origin main
 ```
 
-### 3. Create the service in Dokploy
+### 3. Create the Postgres database
+
+**Databases → Create Database → PostgreSQL**. Give it a name (e.g. `databunk`).
+When it is ready, open it and copy the **Internal Connection** string:
+
+```text
+postgresql://databunk-user:<password>@databunk-app-xxxxx:5432/databunk-db
+```
+
+That hostname only resolves inside Dokploy's network, which is exactly how the
+API reaches it. (Use the external connection only from your laptop.)
+
+### 4. Create the Compose service
 
 1. **Projects → Create Project** (e.g. `databunk`).
-2. **Create Service → Compose**.
+2. **Create Service → Docker Compose** — not *Application*, because there is no
+   root `Dockerfile`; this repo deploys as a compose stack.
 3. **Provider → GitHub**, install the Dokploy GitHub App if prompted, then pick
    `kktejas07/databunk` and branch `main`.
 4. **Compose Path**: `docker-compose.yml`.
 
-### 4. Add environment variables
+### 5. Add environment variables
 
-Open the service's **Environment** tab and paste:
+Open the service's **Environment** tab and paste your database URL:
 
 ```env
-POSTGRES_USER=databunk
-POSTGRES_DB=databunk
-POSTGRES_PASSWORD=<a long random password>
+DATABASE_URL=postgresql://databunk-user:<password>@databunk-app-1mnejo:5432/databunk-db
 WEB_PORT=8080
 CORS_ORIGIN=*
 TRUST_PROXY=1
 ```
 
-Save. (Never commit the real `.env`.)
+Save. (Never commit the real value.) If the password contains special characters
+like `@`, `:`, `/`, `?` or `#`, percent-encode them in the URL.
 
-### 5. Add your domain
+### 6. Add your domain
 
 **Domains → Add Domain**:
 
@@ -199,10 +219,15 @@ Save. (Never commit the real `.env`.)
 
 Point the domain's DNS `A` record at the VPS IP first so the certificate can be issued.
 
-### 6. Deploy
+### 7. Deploy
 
-Hit **Deploy**. Dokploy builds the images, starts Postgres, runs
-`prisma migrate deploy` and serves the site through its Traefik reverse proxy.
+Hit **Deploy**. Dokploy builds the `api` and `web` images, runs
+`prisma migrate deploy` against your database and routes the domain through
+Traefik. The API joins `dokploy-network`, so it can resolve the database
+hostname; nginx serves the Expo web build and proxies `/api` to the API.
+
+> If other apps on this Dokploy instance also use service names like `api` or
+> `web`, enable **Isolated Deployments** on the Compose service.
 
 Verify:
 
@@ -230,15 +255,17 @@ need rebuilding for copy changes.
 docker compose logs -f api
 docker compose logs -f web
 
-# open a psql shell
-docker compose exec db psql -U databunk -d databunk
+# psql against the Dokploy database (run on the VPS)
+docker run --rm -it --network dokploy-network postgres:16-alpine \
+  psql "$DATABASE_URL"
 
 # how many signups?
-docker compose exec db psql -U databunk -d databunk \
-  -c 'select count(*) from waitlist_entries;'
+docker run --rm --network dokploy-network postgres:16-alpine \
+  psql "$DATABASE_URL" -c 'select count(*) from waitlist_entries;'
 
 # export the waitlist
-docker compose exec db psql -U databunk -d databunk \
+docker run --rm --network dokploy-network postgres:16-alpine \
+  psql "$DATABASE_URL" \
   -c "copy (select email, created_at from waitlist_entries order by created_at) to stdout with csv header" \
   > waitlist.csv
 
@@ -247,8 +274,8 @@ cd apps/api && npx prisma migrate dev --name my_change
 # commit prisma/migrations/, push, redeploy
 ```
 
-Database data lives in the `db-data` Docker volume and survives redeploys.
-`docker compose down -v` deletes it.
+The waitlist lives in your Dokploy Postgres service, not in the compose stack.
+Use Dokploy's **Backups** tab on that database for scheduled dumps.
 
 ## Troubleshooting
 
@@ -259,19 +286,25 @@ Use at least 2 GB RAM or add swap:
 fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
 ```
 
-**`POSTGRES_PASSWORD` is required.** Compose refuses to start without it; set it
-in Dokploy's Environment tab (or your local `.env`).
+**`DATABASE_URL` is required.** Compose refuses to start without it; set it in
+Dokploy's Environment tab (or your local `.env`).
 
-**Password causes a connection error.** Special characters like `@`, `:`, `/`
-must be percent-encoded in `DATABASE_URL`. The easiest fix is a password made of
-letters, numbers, `-` and `_`.
+**API can't reach the database.** Use the **Internal Connection** hostname
+(`databunk-app-...`), not `localhost` or the external host. Both the API and the
+database must be on `dokploy-network`; the compose file declares it, and Dokploy
+attaches the database automatically.
+
+**Password causes a connection error.** Special characters like `@`, `:`, `/`,
+`?` and `#` must be percent-encoded in `DATABASE_URL`. The easiest fix is to
+regenerate the password using letters, numbers, `-` and `_`.
 
 **Site loads but the counter/form fails.** Check `https://your-domain/api/health`.
 If that fails, the `api` container is unhealthy — look at `docker compose logs api`;
 the usual cause is a bad `DATABASE_URL` or a failed migration.
 
 **A migration failed halfway.** Fix the schema, then redeploy. For a disposable
-sample database you can also wipe the volume and start over (this deletes signups).
+sample database you can also reset the Postgres service in Dokploy (this deletes
+signups).
 
 ## License
 
