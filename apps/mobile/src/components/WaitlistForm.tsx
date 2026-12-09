@@ -128,7 +128,7 @@ export function WaitlistForm({ onJoined }: Props) {
           ]}
         >
           <LinearGradient
-            colors={['#9C7BFF', '#6C4BFF']}
+            colors={['#5B6CF0', '#3B4BDB']}
             start={{ x: 0, y: 0 }}
             end={{ x: 1, y: 1 }}
             style={styles.button}
@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     fontFamily,
     fontSize: 12,
     fontWeight: '600',
-    color: colors.accentAlt,
+    color: colors.accent,
     textDecorationLine: 'underline',
   },
 });

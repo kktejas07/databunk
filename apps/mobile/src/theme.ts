@@ -1,12 +1,12 @@
 import { Platform } from 'react-native';
 
 export const colors = {
-  background: '#06080F',
+  background: '#12142B',
   text: '#F4F6FF',
-  textMuted: '#98A2BE',
-  textFaint: '#6C7692',
-  accent: '#8B6CFF',
-  accentAlt: '#22D3EE',
+  textMuted: '#A9AED0',
+  textFaint: '#8F95BD',
+  accent: '#8B9CFF',
+  accentAlt: '#3B4BDB',
   surface: 'rgba(255, 255, 255, 0.04)',
   surfaceStrong: 'rgba(255, 255, 255, 0.07)',
   border: 'rgba(255, 255, 255, 0.10)',
@@ -17,7 +17,16 @@ export const colors = {
 };
 
 export const fontFamily = Platform.select({
-  web: "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+  // Manrope is loaded on the web in index.ts; native builds use the system font.
+  web: "Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+  ios: 'System',
+  android: 'sans-serif',
+  default: 'System',
+});
+
+/** Headings and the wordmark. Sora on the web, the system font on native. */
+export const headingFontFamily = Platform.select({
+  web: "Sora, Manrope, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
   ios: 'System',
   android: 'sans-serif',
   default: 'System',

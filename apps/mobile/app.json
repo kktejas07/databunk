@@ -5,8 +5,8 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#06080F",
-    "primaryColor": "#7C5CFF",
+    "backgroundColor": "#12142B",
+    "primaryColor": "#8B9CFF",
     "scheme": "databunk",
     "ios": {
       "supportsTablet": true,
@@ -14,11 +14,17 @@
     },
     "android": {
       "package": "com.databunk.app",
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#12142B"
+      }
     },
     "web": {
       "bundler": "metro",
-      "output": "single"
-    }
+      "output": "single",
+      "favicon": "./assets/favicon.png"
+    },
+    "icon": "./assets/icon.png"
   }
 }

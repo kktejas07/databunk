@@ -1,0 +1,26 @@
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from . import db
+from .routers import agentcard, assistant, auditing, a2a, auth, cloud, mcp, devices, jobs, policies, sharing
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await db.connect()
+    yield
+
+
+app = FastAPI(title="Data Migration Platform API", version="0.1.0", lifespan=lifespan)
+
+for module in (auth, devices, jobs, policies, auditing, assistant, sharing, cloud, mcp, a2a):
+    app.include_router(module.router, prefix="/api")
+
+
+app.include_router(agentcard.router)   # served at /.well-known/agent-card.json, outside /api
+
+
+@app.get("/api/health")
+async def health():
+    return {"ok": True}
