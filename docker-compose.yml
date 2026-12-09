@@ -45,7 +45,9 @@ services:
     build:
       context: ./apps/mobile
       args:
-        EXPO_PUBLIC_API_URL: /api
+        # Baked into the Expo web bundle. For split domains use the full API
+        # URL, e.g. https://databunk-api.studentalumni.ai/api
+        EXPO_PUBLIC_API_URL: ${EXPO_PUBLIC_API_URL:-/api}
     restart: unless-stopped
     depends_on:
       api:

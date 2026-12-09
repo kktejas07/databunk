@@ -16,13 +16,14 @@ email waitlist. Every signup is stored in PostgreSQL.
 </p>
 
 ```
-Browser / phone
-      │
-      ▼
-┌──────────────┐   /api/*    ┌──────────────┐   SQL    ┌──────────────────┐
-│  web (nginx) │ ──────────► │  api (Express│ ───────► │ Postgres         │
-│  Expo web    │             │  + Prisma)   │          │ (Dokploy-managed)│
-└──────────────┘             └──────────────┘          └──────────────────┘
+             Browser / phone
+              │          │
+        page  │          │  /api/*
+              ▼          ▼
+   ┌──────────────┐  ┌──────────────┐   SQL    ┌──────────────────┐
+   │ web (nginx)  │  │ api (Express │ ───────► │ Postgres         │
+   │ Expo web     │  │  + Prisma)   │          │ (Dokploy-managed)│
+   └──────────────┘  └──────────────┘          └──────────────────┘
 ```
 
 ## Repository layout
@@ -144,9 +145,9 @@ Colours and fonts are in `apps/mobile/src/theme.ts`.
 | --------------------- | ----------- | ------------ | --------------------------------------------------------- |
 | `DATABASE_URL`        | api         | **required** | Postgres connection string (Dokploy's "Internal Connection") |
 | `WEB_PORT`            | compose     | `8080`       | Localhost-only debug port on the VPS                      |
-| `CORS_ORIGIN`         | api         | `*`          | Comma-separated origins, or `*`                           |
+| `CORS_ORIGIN`         | api         | `*`          | Frontend origin(s) allowed to call the API                |
 | `TRUST_PROXY`         | api         | `1`          | Needed for correct client IPs behind Traefik              |
-| `EXPO_PUBLIC_API_URL` | web build   | `/api`       | Baked in at build time                                    |
+| `EXPO_PUBLIC_API_URL` | web build   | `/api`       | Baked in at build time; use the full API URL for split domains |
 
 ---
 
@@ -200,31 +201,37 @@ Open the service's **Environment** tab and paste your database URL:
 
 ```env
 DATABASE_URL=postgresql://databunk-user:<password>@databunk-app-1mnejo:5432/databunk-db
+EXPO_PUBLIC_API_URL=https://databunk-api.studentalumni.ai/api
+CORS_ORIGIN=https://databunk.studentalumni.ai
 WEB_PORT=8080
-CORS_ORIGIN=*
 TRUST_PROXY=1
 ```
 
-Save. (Never commit the real value.) If the password contains special characters
+Save. (Never commit the real values.) If the password contains special characters
 like `@`, `:`, `/`, `?` or `#`, percent-encode them in the URL.
 
-### 6. Add your domain
+`EXPO_PUBLIC_API_URL` is compiled into the Expo bundle, so changing it needs a
+new deploy (Dokploy rebuilds the image).
 
-**Domains → Add Domain**:
+### 6. Add your domains
 
-- **Domain**: `databunk.com` (or `www.databunk.com`)
-- **Service**: `web`
-- **Container Port**: `80`
-- **HTTPS**: on, certificate provider **Let's Encrypt**
+**Domains → Add Domain** twice:
 
-Point the domain's DNS `A` record at the VPS IP first so the certificate can be issued.
+| Domain | Service | Container Port | HTTPS |
+| ------ | ------- | -------------- | ----- |
+| `databunk.studentalumni.ai` | `web` | `80` | Let's Encrypt |
+| `databunk-api.studentalumni.ai` | `api` | `3000` | Let's Encrypt |
+
+Create a DNS `A` record for **both** hostnames at the VPS IP before enabling
+HTTPS so the certificates can be issued.
 
 ### 7. Deploy
 
 Hit **Deploy**. Dokploy builds the `api` and `web` images, runs
-`prisma migrate deploy` against your database and routes the domain through
+`prisma migrate deploy` against your database and routes both domains through
 Traefik. The API joins `dokploy-network`, so it can resolve the database
-hostname; nginx serves the Expo web build and proxies `/api` to the API.
+hostname; the browser loads the Expo web app from `databunk.studentalumni.ai`
+and calls the API at `databunk-api.studentalumni.ai/api`.
 
 > If other apps on this Dokploy instance also use service names like `api` or
 > `web`, enable **Isolated Deployments** on the Compose service.
@@ -232,8 +239,10 @@ hostname; nginx serves the Expo web build and proxies `/api` to the API.
 Verify:
 
 ```bash
-curl https://databunk.com/api/health
+curl https://databunk-api.studentalumni.ai/api/health
 # {"status":"ok","database":"up","uptimeSeconds":12}
+
+open https://databunk.studentalumni.ai
 ```
 
 Every push to `main` can redeploy automatically (enable **Auto Deploy** and copy
@@ -298,9 +307,14 @@ attaches the database automatically.
 `?` and `#` must be percent-encoded in `DATABASE_URL`. The easiest fix is to
 regenerate the password using letters, numbers, `-` and `_`.
 
-**Site loads but the counter/form fails.** Check `https://your-domain/api/health`.
-If that fails, the `api` container is unhealthy — look at `docker compose logs api`;
-the usual cause is a bad `DATABASE_URL` or a failed migration.
+**Site loads but the counter/form fails.** Check
+`https://databunk-api.studentalumni.ai/api/health`. If that fails, the `api`
+container is unhealthy — look at `docker compose logs api`; the usual cause is a
+bad `DATABASE_URL` or a failed migration.
+
+**Browser console shows a CORS error.** `CORS_ORIGIN` must exactly match the
+frontend origin (including `https://`, no trailing slash). To allow several,
+comma-separate them: `CORS_ORIGIN=https://databunk.studentalumni.ai,https://www.databunk.studentalumni.ai`.
 
 **A migration failed halfway.** Fix the schema, then redeploy. For a disposable
 sample database you can also reset the Postgres service in Dokploy (this deletes
