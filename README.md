@@ -10,6 +10,11 @@ A production-ready "coming soon" page with a real full stack:
 The page shows the brand, a launch countdown, a live "people waiting" counter and an
 email waitlist. Every signup is stored in PostgreSQL.
 
+<p>
+  <img src="docs/screenshot-desktop.png" alt="Databunk coming soon page on desktop" width="620" />
+  <img src="docs/screenshot-mobile.png" alt="Databunk coming soon page on mobile" width="210" />
+</p>
+
 ```
 Browser / phone
       │
