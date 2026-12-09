@@ -1,0 +1,17 @@
+{
+  "name": "databunk",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Databunk coming-soon page — React Native (Expo) + Express + Prisma + PostgreSQL, deployable with Dokploy",
+  "scripts": {
+    "install:all": "npm --prefix apps/api install && npm --prefix apps/mobile install",
+    "dev:api": "npm --prefix apps/api run dev",
+    "dev:web": "npm --prefix apps/mobile run web",
+    "build:api": "npm --prefix apps/api run build",
+    "build:web": "npm --prefix apps/mobile run export:web",
+    "typecheck": "npm --prefix apps/api run typecheck && npm --prefix apps/mobile run typecheck",
+    "docker:up": "docker compose up --build",
+    "docker:down": "docker compose down",
+    "docker:logs": "docker compose logs -f"
+  }
+}

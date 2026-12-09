@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "Databunk",
+    "slug": "databunk",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#06080F",
+    "primaryColor": "#7C5CFF",
+    "scheme": "databunk",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.databunk.app"
+    },
+    "android": {
+      "package": "com.databunk.app",
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single"
+    }
+  }
+}
