@@ -139,3 +139,21 @@ async def test_disconnect_revokes_and_deletes(client, monkeypatch):
     assert (await client.delete(f"/api/connections/{cid}", headers=auth(owner))).json() == {"disconnected": True}
     assert g.revoked == ["RT-secret"] and await client.database.cloud_connections.count_documents({}) == 0
     assert (await client.get("/api/audit/verify", headers=auth(owner))).json()["ok"] is True
+
+
+async def test_cors_only_for_listed_origins():
+    from fastapi import FastAPI
+    from fastapi.middleware.cors import CORSMiddleware
+    import importlib, app.main as m
+    old = settings.cors_origins
+    try:
+        settings.cors_origins = ["https://app.example"]
+        importlib.reload(m)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=m.app), base_url="http://t") as c:
+            ok = await c.options("/api/health", headers={"Origin": "https://app.example", "Access-Control-Request-Method": "GET"})
+            bad = await c.options("/api/health", headers={"Origin": "https://evil.example", "Access-Control-Request-Method": "GET"})
+        assert ok.headers.get("access-control-allow-origin") == "https://app.example"
+        assert "access-control-allow-origin" not in bad.headers
+    finally:
+        settings.cors_origins = old
+        importlib.reload(m)

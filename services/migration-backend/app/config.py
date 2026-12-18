@@ -27,6 +27,7 @@ class Settings:
     microsoft_client_secret = os.getenv("MICROSOFT_CLIENT_SECRET", "")
     oauth_redirect_base = os.getenv("OAUTH_REDIRECT_BASE", "").rstrip("/")   # e.g. https://databunk-api.studentalumni.ai
     app_return_url = os.getenv("APP_RETURN_URL", "")                         # where to send the person after Google or Microsoft
+    cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]            # web app origins, e.g. https://app.studentalumni.ai
     token_enc_key = os.getenv("TOKEN_ENC_KEY", "")                           # Fernet key: python -c "from cryptography.fernet import Fernet as F;print(F.generate_key().decode())"
 
 
