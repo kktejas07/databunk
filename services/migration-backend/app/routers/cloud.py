@@ -1,7 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import audit, cloudcopy, health
+from typing import Literal
+
+from pymongo import UpdateOne
+
+from .. import audit, cloudcopy, health, organize
 from .. import connectors  # noqa: F401  (registers the built-in connectors)
 from ..security import can_admin, new_id, now
 from .jobs import get_db, get_job, _need
@@ -89,3 +93,36 @@ async def get_health_check(report_id: str, user: dict = Depends(can_admin)):
     if not doc:
         raise HTTPException(404, "Report not found")
     return {"id": doc["_id"], "provider": doc["provider"], "created_at": doc["created_at"], **doc["result"]}
+
+
+class OrganizeIn(BaseModel):
+    layout: Literal["keep", "by_type", "by_type_year"] = "keep"
+    preview: bool = True          # true: show the folder tree only; false: save it as the destination layout
+
+
+@router.post("/jobs/{job_id}/organize")
+async def organize_job(job_id: str, body: OrganizeIn, user: dict = Depends(can_admin)):
+    """Choose how files are laid out in the DESTINATION cloud (the source is never changed). Run it after analysis and
+    before the plan is approved. `preview` shows the resulting folders and any name clashes without saving anything."""
+    db = get_db()
+    job = await get_job(db, user, job_id)
+    _need(job, "planned")
+    if job.get("source_type") != "cloud" or job.get("target_type") != "cloud":
+        raise HTTPException(409, "Layouts apply to cloud-to-cloud jobs only")
+    docs = [f async for f in db.files.find({"job_id": job_id, "decision": "transfer"}, {"path": 1, "size": 1, "modified_at": 1})]
+    mapping = organize.plan_paths(docs, body.layout)
+    sizes = {f["path"]: f["size"] for f in docs}
+    renamed = [{"from": src, "to": dst} for src, dst in mapping.items()
+               if body.layout != "keep" and dst.rsplit("/", 1)[-1] != src.rsplit("/", 1)[-1]]
+    result = {"layout": body.layout, "files": len(docs), "folders": organize.tree(mapping, sizes),
+              "renamed_to_avoid_clash": len(renamed), "renamed_examples": renamed[:20],
+              "sample": [{"from": s, "to": d} for s, d in list(mapping.items())[:10]], "saved": False}
+    if body.preview:
+        return result
+    if docs:
+        await db.files.bulk_write([UpdateOne({"_id": f["_id"]}, {"$set": {"target_path": mapping[f["path"]]}}) for f in docs],
+                                  ordered=False)
+    await db.jobs.update_one({"_id": job_id}, {"$set": {"layout": body.layout}})
+    await audit.record(db, user["org_id"], user["_id"], "layout_chosen", job_id,
+                       {"layout": body.layout, "files": len(docs), "renamed_to_avoid_clash": len(renamed)})
+    return {**result, "saved": True}

@@ -7,6 +7,7 @@ import re
 from collections import defaultdict
 from datetime import datetime, timezone
 
+from . import organize
 from .cloudcopy import RemoteFile
 
 # Idle tiers in days. A file lands in the highest tier it reaches; below `idle_days` it is "active".
@@ -127,6 +128,7 @@ def evaluate(files: list[RemoteFile], now: datetime, idle_days: int = 365, skipp
                        "top": dup_groups[:MAX_GROUPS]},
         "same_name": {"groups": len(name_groups), "top": name_groups[:MAX_GROUPS]},
         "idle": {"total": idle_total, "tiers": idle, "basis_counts": basis, "top": idle_files[:MAX_IDLE_FILES]},
+        "by_type": organize.breakdown([(f.path, f.size) for f in files]),
         "junk": {"files": len(junk), "bytes": sum(f.size for f in junk), "top": [f.path for f in junk[:MAX_IDLE_FILES]]},
         "folders": folders,
         "migrate_less": {

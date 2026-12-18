@@ -95,7 +95,7 @@ async def _copy_one(job: dict, f: dict, user: dict, src: CloudProvider, dst: Clo
     h = hashlib.sha256()
     for attempt in range(3):
         try:
-            upload_id = await dst.start_upload(f["path"], size)
+            upload_id = await dst.start_upload(f.get("target_path") or f["path"], size)
             h = hashlib.sha256()
             for index in range(f["chunk_count"]):
                 data = await src.read(f["path"], index * chunk, min(chunk, size - index * chunk))

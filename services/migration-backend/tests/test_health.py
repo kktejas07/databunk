@@ -118,3 +118,49 @@ async def test_admin_can_skip_idle_files_in_the_plan(client):
     # Without the option nothing is skipped as idle.
     r = await client.post(f"/api/jobs/{job}/analyze", headers=auth(owner))
     assert r.json()["summary"]["idle_skipped"] == 0
+
+
+def test_types_breakdown_and_layout_paths_never_clash():
+    from app import organize
+    rows = organize.breakdown([("a/x.PDF", 10), ("b/y.pdf", 5), ("p/img.jpg", 100), ("n/noext", 1), (".hidden", 1)])
+    assert rows[0]["category"] == "Photos" and {r["category"] for r in rows} == {"Photos", "Documents", "Other"}
+    docs = next(r for r in rows if r["category"] == "Documents")
+    assert docs["files"] == 2 and docs["top_extensions"][0] == {"ext": "pdf", "files": 2, "bytes": 15}
+    items = [{"path": "a/report.pdf", "modified_at": "2024-03-01T00:00:00Z"},
+             {"path": "b/Report.pdf", "modified_at": "2024-09-01T00:00:00Z"},
+             {"path": "c/report.pdf", "modified_at": None}]
+    flat = organize.plan_paths(items, "by_type")
+    assert len({v.lower() for v in flat.values()}) == 3 and all(v.startswith("Documents/") for v in flat.values())
+    yr = organize.plan_paths(items, "by_type_year")
+    assert yr["a/report.pdf"] == "Documents/2024/report.pdf" and yr["c/report.pdf"] == "Documents/Undated/report.pdf"
+    assert organize.plan_paths(items, "keep")["b/Report.pdf"] == "b/Report.pdf"
+
+
+async def test_layout_preview_saves_nothing_then_copy_lands_in_new_folders(client):
+    from test_cloud import FakeCloud, relay
+    src, dst = FakeCloud("google_drive", {"docs/a.txt": b"hello" * 100, "pics/b.jpg": b"J" * 50, "other/b.jpg": b"K" * 60}), FakeCloud("onedrive")
+    cloudcopy.PROVIDERS["google_drive"] = lambda tok: src
+    cloudcopy.PROVIDERS["onedrive"] = lambda tok: dst
+    owner, _ = await register(client, "lay@acme.test", "lay")
+    job = (await client.post("/api/jobs", headers=auth(owner), json={
+        "source_type": "cloud", "source_cloud_provider": "google_drive", "target_type": "cloud",
+        "cloud_provider": "onedrive", "transport": "cloud", "chunk_size": 1024 * 1024})).json()["id"]
+    await client.post(f"/api/jobs/{job}/cloud/scan", headers=auth(owner), json={"source_token": "t"})
+    assert (await client.post(f"/api/jobs/{job}/organize", headers=auth(owner), json={"layout": "by_type"})).status_code == 409  # not analyzed yet
+    await client.post(f"/api/jobs/{job}/analyze", headers=auth(owner))
+    r = await client.post(f"/api/jobs/{job}/organize", headers=auth(owner), json={"layout": "by_type"})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["saved"] is False and {f["folder"] for f in body["folders"]} == {"Documents", "Photos"}
+    assert body["renamed_to_avoid_clash"] == 1                       # the second b.jpg becomes "b (2).jpg"
+    assert not [f async for f in client.database.files.find({"job_id": job}) if "target_path" in f]
+    r = await client.post(f"/api/jobs/{job}/organize", headers=auth(owner), json={"layout": "by_type", "preview": False})
+    assert r.json()["saved"] is True
+    assert (await client.post(f"/api/jobs/{job}/approve", headers=auth(owner), json={})).status_code == 200
+    assert (await client.post(f"/api/jobs/{job}/start", headers=auth(owner))).status_code == 200
+    out = (await relay(client, owner, job)).json()
+    assert out["verified"] == 3 and out["failed"] == 0
+    assert sorted(dst.files) == ["Documents/a.txt", "Photos/b (2).jpg", "Photos/b.jpg"]
+    assert (await client.post(f"/api/jobs/{job}/organize", headers=auth(owner), json={"layout": "keep"})).status_code == 409  # locked after approval
+    assert "layout_chosen" in [e["action"] async for e in client.database.audit_events.find({})]
+    assert (await client.get("/api/audit/verify", headers=auth(owner))).json()["ok"] is True
