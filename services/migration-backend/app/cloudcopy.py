@@ -26,6 +26,7 @@ class RemoteFile:
     sha256: str | None = None       # None when the provider does not report SHA-256
     modified_at: str | None = None
     mime: str | None = None
+    accessed_at: str | None = None  # last time the owner opened it, when the provider reports that
 
 
 class QuotaExceeded(Exception):

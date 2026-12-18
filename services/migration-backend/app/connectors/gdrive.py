@@ -42,7 +42,7 @@ class GoogleDrive:
             seen = set()
             while True:
                 params = {"q": f"'{folder}' in parents and trashed=false", "pageSize": 1000,
-                          "fields": "nextPageToken,files(id,name,mimeType,size,sha256Checksum,modifiedTime)"}
+                          "fields": "nextPageToken,files(id,name,mimeType,size,sha256Checksum,modifiedTime,viewedByMeTime)"}
                 if page:
                     params["pageToken"] = page
                 data = (await self._get(f"{API}/files", params=params)).json()
@@ -59,7 +59,7 @@ class GoogleDrive:
                         self.skipped_native += 1
                     else:
                         self._ids[path] = f["id"]
-                        yield RemoteFile(path, int(f["size"]), f.get("sha256Checksum"), f.get("modifiedTime"), f["mimeType"])
+                        yield RemoteFile(path, int(f["size"]), f.get("sha256Checksum"), f.get("modifiedTime"), f["mimeType"], f.get("viewedByMeTime"))
                 page = data.get("nextPageToken")
                 if not page:
                     break
