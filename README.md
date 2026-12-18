@@ -375,3 +375,13 @@ signups).
 ## License
 
 Sample project — use it however you like.
+
+## Also in this repo
+
+| Folder | What it is | How to test |
+| --- | --- | --- |
+| `brand/` | Databunk.ai logo, favicon and icon files (SVG, PNG, ICO) with the colours and fonts | Open the files |
+| `services/migration-backend/` | Python FastAPI backend for the migration product: jobs, policies, audit log, report sharing, cloud-to-cloud copy, and the Bunk agent (MCP and A2A endpoints) | `pip install -r requirements.txt && pytest` (49 tests; they use an in-memory MongoDB stand-in) |
+| `engine/kotlin-engine/` | Kotlin transfer engine (encryption, chunking, pairing, scanner), the Android app and the iOS Swift package | See its `README.md` (23 JVM tests). The Android and iOS code has not been built on a device yet |
+
+These are separate from the coming-soon page: `docker-compose.yml` does not build or deploy them, and they do not use the Postgres database.

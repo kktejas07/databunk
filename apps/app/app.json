@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Databunk.ai",
+    "slug": "databunk-app",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#12142B",
+    "primaryColor": "#8B9CFF",
+    "scheme": "databunk",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "ai.databunk.app"
+    },
+    "android": {
+      "package": "ai.databunk.app",
+      "predictiveBackGestureEnabled": false,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#12142B"
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png"
+    },
+    "icon": "./assets/icon.png",
+    "plugins": [
+      "expo-secure-store"
+    ]
+  }
+}

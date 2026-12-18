@@ -5,7 +5,7 @@ type Props = {
   count: number | null;
 };
 
-const avatarColors = ['#8B6CFF', '#22D3EE', '#F472B6', '#34D399', '#FBBF24'];
+const avatarColors = ['#8B9CFF', '#C5CDFF', '#F4A261', '#7FB6FF', '#FBBF24'];
 const avatarInitials = ['A', 'M', 'J', 'K', 'S'];
 
 function formatCount(count: number): string {

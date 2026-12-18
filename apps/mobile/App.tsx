@@ -21,7 +21,7 @@ import { Countdown } from './src/components/Countdown';
 import { WaitingCount } from './src/components/WaitingCount';
 import { WaitlistForm } from './src/components/WaitlistForm';
 import { content } from './src/content';
-import { colors, fontFamily, layout } from './src/theme';
+import { colors, fontFamily, headingFontFamily, layout } from './src/theme';
 
 function ComingSoon() {
   const insets = useSafeAreaInsets();
@@ -81,18 +81,18 @@ function ComingSoon() {
     <View style={styles.root}>
       <StatusBar style="light" />
       <LinearGradient
-        colors={['#0A0E1A', '#0A1020', '#05070C']}
+        colors={['#171A38', '#12142B', '#0C0E20']}
         locations={[0, 0.55, 1]}
         style={StyleSheet.absoluteFill}
       />
 
       <View pointerEvents="none" style={StyleSheet.absoluteFill}>
         <LinearGradient
-          colors={['rgba(124,92,255,0.30)', 'rgba(124,92,255,0)']}
+          colors={['rgba(139,156,255,0.26)', 'rgba(139,156,255,0)']}
           style={[styles.glow, styles.glowTop]}
         />
         <LinearGradient
-          colors={['rgba(34,211,238,0.16)', 'rgba(34,211,238,0)']}
+          colors={['rgba(59,75,219,0.22)', 'rgba(59,75,219,0)']}
           style={[styles.glow, styles.glowBottom]}
         />
       </View>
@@ -257,7 +257,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   brandName: {
-    fontFamily,
+    fontFamily: headingFontFamily,
     fontSize: 18,
     fontWeight: '700',
     letterSpacing: -0.2,
@@ -278,7 +278,7 @@ const styles = StyleSheet.create({
     width: 6,
     height: 6,
     borderRadius: 3,
-    backgroundColor: colors.accentAlt,
+    backgroundColor: colors.accent,
   },
   badgeText: {
     fontFamily,
@@ -296,9 +296,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: 'rgba(139, 108, 255, 0.12)',
+    backgroundColor: 'rgba(139, 156, 255, 0.12)',
     borderWidth: 1,
-    borderColor: 'rgba(139, 108, 255, 0.32)',
+    borderColor: 'rgba(139, 156, 255, 0.32)',
   },
   eyebrowDot: {
     width: 7,
@@ -312,10 +312,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: 1.1,
     textTransform: 'uppercase',
-    color: '#C3B4FF',
+    color: '#C5CDFF',
   },
   headline: {
-    fontFamily,
+    fontFamily: headingFontFamily,
     fontSize: 46,
     lineHeight: 52,
     fontWeight: '800',
@@ -328,7 +328,7 @@ const styles = StyleSheet.create({
     letterSpacing: -0.9,
   },
   headlineAccent: {
-    color: '#A98DFF',
+    color: colors.accent,
   },
   description: {
     fontFamily,

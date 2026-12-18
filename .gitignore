@@ -27,3 +27,13 @@ Thumbs.db
 
 # Test / coverage
 coverage/
+
+# Python (services/migration-backend)
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+
+# Kotlin engine build output
+engine/kotlin-engine/build/
+.gradle/

@@ -1,0 +1,35 @@
+import os
+import secrets
+
+
+class Settings:
+    mongo_url = os.getenv("MONGO_URL", "mongodb://localhost:27017")
+    db_name = os.getenv("DB_NAME", "migration")
+    # No built-in default secret: an unset JWT_SECRET gets a random one per process,
+    # which is fine for local runs and forces a real value in production.
+    jwt_secret = os.getenv("JWT_SECRET") or secrets.token_hex(32)
+    access_minutes = int(os.getenv("ACCESS_MINUTES", "30"))
+    refresh_days = int(os.getenv("REFRESH_DAYS", "14"))
+    pairing_seconds = int(os.getenv("PAIRING_SECONDS", "300"))
+    pairing_max_failures = int(os.getenv("PAIRING_MAX_FAILURES", "5"))
+    default_chunk_size = 8 * 1024 * 1024
+    min_chunk_size = 1 * 1024 * 1024
+    max_chunk_size = 64 * 1024 * 1024
+    stale_days = int(os.getenv("STALE_DAYS", "730"))
+    large_bytes = int(os.getenv("LARGE_BYTES", str(1024**3)))
+    max_file_attempts = 3
+    anthropic_api_key = os.getenv("ANTHROPIC_API_KEY", "")
+    agent_model = os.getenv("AGENT_MODEL", "claude-sonnet-5-5")
+    # Cloud sign-in (OAuth). Client secrets and the encryption key belong in the server's environment, never in the repo.
+    google_client_id = os.getenv("GOOGLE_CLIENT_ID", "")
+    google_client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "")
+    microsoft_client_id = os.getenv("MICROSOFT_CLIENT_ID", "")
+    microsoft_client_secret = os.getenv("MICROSOFT_CLIENT_SECRET", "")
+    oauth_redirect_base = os.getenv("OAUTH_REDIRECT_BASE", "").rstrip("/")   # e.g. https://databunk-api.studentalumni.ai
+    app_return_url = os.getenv("APP_RETURN_URL", "")                         # where to send the person after Google or Microsoft
+    cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]            # web app origins, e.g. https://app.studentalumni.ai
+    app_return_urls = [o.strip() for o in os.getenv("APP_RETURN_URLS", "").split(",") if o.strip()]       # exact addresses sign-in may return to (web app address, databunk://auth)
+    token_enc_key = os.getenv("TOKEN_ENC_KEY", "")                           # Fernet key: python -c "from cryptography.fernet import Fernet as F;print(F.generate_key().decode())"
+
+
+settings = Settings()

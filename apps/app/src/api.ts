@@ -1,0 +1,97 @@
+import { clearTokens, loadTokens, saveTokens } from './storage';
+
+export const API_URL = (process.env.EXPO_PUBLIC_API_URL ?? 'http://localhost:8000').replace(/\/$/, '');
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
+  }
+}
+
+export type Connection = {
+  _id: string;
+  provider: 'google_drive' | 'onedrive';
+  access: 'read' | 'full';
+  account: string | null;
+  status: 'connected' | 'needs_reconnect';
+  created_at: string;
+};
+
+export type TypeRow = { category: string; files: number; bytes: number; top_extensions: { ext: string; files: number; bytes: number }[] };
+
+export type Health = {
+  id: string;
+  scanned: { files: number; bytes: number; skipped_google_native: number; no_hash_so_not_compared: number };
+  idle_days_setting: number;
+  duplicates: { groups: number; extra_copies: number; reclaimable_bytes: number; top: { keep: string; copies: string[]; reclaimable_bytes: number }[] };
+  same_name: { groups: number; top: { name: string; verdict: string; paths: string[]; total_bytes: number }[] };
+  idle: { total: { files: number; bytes: number }; tiers: Record<string, { files: number; bytes: number }> };
+  junk: { files: number; bytes: number };
+  by_type: TypeRow[];
+  folders: { folder: string; files: number; bytes: number; idle_bytes: number }[];
+  migrate_less: { bytes_if_skip_duplicates: number; bytes_if_skip_duplicates_and_idle: number; note: string };
+};
+
+let onSignedOut: () => void = () => {};
+export const setSignedOutHandler = (fn: () => void) => { onSignedOut = fn; };
+
+async function raw(path: string, init: RequestInit, access?: string): Promise<Response> {
+  return fetch(`${API_URL}/api${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(access ? { Authorization: `Bearer ${access}` } : {}), ...(init.headers ?? {}) },
+  });
+}
+
+async function readError(r: Response): Promise<ApiError> {
+  let msg = `Something went wrong (${r.status})`;
+  try {
+    const j = await r.json();
+    if (typeof j.detail === 'string') msg = j.detail;
+    else if (Array.isArray(j.detail) && j.detail[0]?.msg) msg = j.detail[0].msg;
+  } catch { /* keep the generic message */ }
+  return new ApiError(r.status, msg);
+}
+
+/** Calls the API with the saved access token. A refresh token works once, so a refresh replaces both tokens. */
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const t = await loadTokens();
+  if (!t) { onSignedOut(); throw new ApiError(401, 'Please sign in'); }
+  let r = await raw(path, init, t.access);
+  if (r.status === 401) {
+    const rr = await raw('/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: t.refresh }) });
+    if (!rr.ok) { await clearTokens(); onSignedOut(); throw new ApiError(401, 'Please sign in again'); }
+    const n = await rr.json();
+    await saveTokens({ access: n.access_token, refresh: n.refresh_token });
+    r = await raw(path, init, n.access_token);
+  }
+  if (!r.ok) throw await readError(r);
+  return r.json() as Promise<T>;
+}
+
+async function authCall(path: string, body: object): Promise<void> {
+  const r = await raw(path, { method: 'POST', body: JSON.stringify(body) });
+  if (!r.ok) throw await readError(r);
+  const j = await r.json();
+  await saveTokens({ access: j.access_token, refresh: j.refresh_token });
+}
+
+export async function googleStart(return_to: string, nonce: string): Promise<{ authorize_url: string }> {
+  const r = await raw('/auth/google/start', { method: 'POST', body: JSON.stringify({ return_to, nonce }) });
+  if (!r.ok) throw await readError(r);
+  return r.json();
+}
+export async function exchangeCode(code: string, nonce: string): Promise<{ access_token: string; refresh_token: string }> {
+  const r = await raw('/auth/exchange', { method: 'POST', body: JSON.stringify({ code, nonce }) });
+  if (!r.ok) throw await readError(r);
+  return r.json();
+}
+
+export const signIn = (email: string, password: string) => authCall('/auth/login', { email, password });
+export const register = (b: { email: string; password: string; name: string; org_name: string }) => authCall('/auth/register', b);
+
+export const listConnections = () => api<Connection[]>('/connections');
+export const startConnect = (provider: Connection['provider'], access: Connection['access']) =>
+  api<{ authorize_url: string }>('/oauth/start', { method: 'POST', body: JSON.stringify({ provider, access }) });
+export const disconnect = (id: string) => api<{ disconnected: boolean }>(`/connections/${id}`, { method: 'DELETE' });
+export const runHealthCheck = (c: Connection, idle_days: number) =>
+  api<Health>('/cloud/health-check', { method: 'POST', body: JSON.stringify({ provider: c.provider, connection_id: c._id, idle_days }) });
