@@ -70,3 +70,13 @@ marked as untrusted file metadata. It has not been tested with a real MCP client
 - The sign-in link carries a one-time state that expires after 10 minutes. The result page never shows anything taken from the address.
 - Disconnecting deletes the stored token and asks the provider to revoke it. A revoked or expired sign-in marks the connection "needs reconnect".
 - Connecting and disconnecting are written to the audit log with the provider and account email, never the token.
+
+
+## Sign in with Google (Enforced)
+
+- Google only confirms who the person is (name and email, never Drive). Connecting Drive is a separate permission step.
+- Invite-only: the email must already belong to a user an admin added. Signing in with Google never creates a workspace or a user.
+- The email must be verified by Google. The Google account id is saved on first use; a different Google account with the same email is refused and logged.
+- The app receives a one-time code (valid 2 minutes), not tokens in an address, and trades it with a secret value only that app instance holds.
+- The return address must be on the server's allow-list. A person added without a password cannot use password sign-in.
+- Microsoft sign-in is not offered yet: its email claim is not reliably verified for work accounts, which could let a look-alike account take over an existing one.

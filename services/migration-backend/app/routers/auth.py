@@ -32,12 +32,13 @@ class Refresh(BaseModel):
 
 class NewUser(BaseModel):
     email: str = Field(pattern=EMAIL, max_length=254)
-    password: str = Field(min_length=10, max_length=200)
+    # Leave empty for someone who will only sign in with Google. They can still be given a password later.
+    password: str | None = Field(None, min_length=10, max_length=200)
     name: str = Field(min_length=1, max_length=120)
     role: Literal["admin", "operator", "auditor", "user"]
 
 
-async def _issue(db, user: dict) -> dict:
+async def issue_tokens(db, user: dict) -> dict:
     access, _ = make_token(user, "access")
     refresh, jti = make_token(user, "refresh")
     await db.refresh_tokens.insert_one({"_id": jti, "user_id": user["_id"], "created_at": now().isoformat()})
@@ -58,17 +59,17 @@ async def register(body: Register):
     await db.orgs.insert_one(org)
     await db.users.insert_one(user)
     await audit.record(db, org["_id"], user["_id"], "org_created", detail={"org_name": org["name"]})
-    return await _issue(db, user)
+    return await issue_tokens(db, user)
 
 
 @router.post("/auth/login")
 async def login(body: Login):
     db = get_db()
     user = await db.users.find_one({"email": body.email.lower()})
-    if not user or not verify_password(body.password, user["password"]):
+    if not user or not user.get("password") or not verify_password(body.password, user["password"]):
         raise HTTPException(401, "Wrong email or password")
     await audit.record(db, user["org_id"], user["_id"], "sign_in")
-    return await _issue(db, user)
+    return await issue_tokens(db, user)
 
 
 @router.post("/auth/refresh")
@@ -82,7 +83,7 @@ async def refresh(body: Refresh):
     user = await db.users.find_one({"_id": data["sub"]})
     if not user:
         raise HTTPException(401, "User no longer exists")
-    return await _issue(db, user)
+    return await issue_tokens(db, user)
 
 
 @router.get("/auth/me")
@@ -98,8 +99,9 @@ async def add_user(body: NewUser, admin: dict = Depends(can_admin)):
         raise HTTPException(409, "Email already registered")
     user = {
         "_id": new_id(), "org_id": admin["org_id"], "email": email, "name": body.name,
-        "role": body.role, "password": hash_password(body.password), "created_at": now().isoformat(),
+        "role": body.role, "password": hash_password(body.password) if body.password else None, "created_at": now().isoformat(),
     }
     await db.users.insert_one(user)
-    await audit.record(db, admin["org_id"], admin["_id"], "user_added", detail={"user_id": user["_id"], "role": body.role})
+    await audit.record(db, admin["org_id"], admin["_id"], "user_added",
+                       detail={"user_id": user["_id"], "role": body.role, "password_set": bool(body.password)})
     return public(user)

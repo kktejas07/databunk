@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .config import settings
 
 from . import db
-from .routers import agentcard, assistant, auditing, a2a, auth, cloud, connections, mcp, devices, jobs, policies, sharing
+from .routers import agentcard, assistant, auditing, a2a, auth, cloud, connections, mcp, signin, devices, jobs, policies, sharing
 
 
 @asynccontextmanager
@@ -20,7 +20,7 @@ app = FastAPI(title="Data Migration Platform API", version="0.1.0", lifespan=lif
 if settings.cors_origins:       # only the listed web origins may call the API from a browser; native apps are not affected
     app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["Authorization", "Content-Type"])
 
-for module in (auth, devices, jobs, policies, auditing, assistant, sharing, cloud, connections, mcp, a2a):
+for module in (auth, devices, jobs, policies, auditing, assistant, sharing, cloud, connections, mcp, signin, a2a):
     app.include_router(module.router, prefix="/api")
 
 

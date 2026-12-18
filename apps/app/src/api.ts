@@ -75,6 +75,17 @@ async function authCall(path: string, body: object): Promise<void> {
   await saveTokens({ access: j.access_token, refresh: j.refresh_token });
 }
 
+export async function googleStart(return_to: string, nonce: string): Promise<{ authorize_url: string }> {
+  const r = await raw('/auth/google/start', { method: 'POST', body: JSON.stringify({ return_to, nonce }) });
+  if (!r.ok) throw await readError(r);
+  return r.json();
+}
+export async function exchangeCode(code: string, nonce: string): Promise<{ access_token: string; refresh_token: string }> {
+  const r = await raw('/auth/exchange', { method: 'POST', body: JSON.stringify({ code, nonce }) });
+  if (!r.ok) throw await readError(r);
+  return r.json();
+}
+
 export const signIn = (email: string, password: string) => authCall('/auth/login', { email, password });
 export const register = (b: { email: string; password: string; name: string; org_name: string }) => authCall('/auth/register', b);
 

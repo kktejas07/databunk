@@ -1,16 +1,17 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 import { register, signIn } from '../api';
+import { continueWithGoogle } from '../googleSignIn';
 import { Body, Button, ErrorText, Field, H1 } from '../ui';
 
-export function SignInScreen({ onDone }: { onDone: () => void }) {
+export function SignInScreen({ onDone, notice }: { onDone: () => void; notice?: string | null }) {
   const [mode, setMode] = useState<'in' | 'up'>('in');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [org, setOrg] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(notice ?? null);
 
   async function submit() {
     setBusy(true); setError(null);
@@ -23,10 +24,24 @@ export function SignInScreen({ onDone }: { onDone: () => void }) {
     } finally { setBusy(false); }
   }
 
+  async function google() {
+    setBusy(true); setError(null);
+    const r = await continueWithGoogle();
+    setBusy(false);
+    if (r.ok) onDone(); else setError(r.message);
+  }
+
   return (
     <View style={{ gap: 16 }}>
       <H1>{mode === 'in' ? 'Welcome back' : 'Create your workspace'}</H1>
       <Body muted>Move data between devices and clouds, safely.</Body>
+      {mode === 'in' && (
+        <>
+          <Button kind="secondary" label="Continue with Google" onPress={google} busy={busy} />
+          <Body muted style={{ fontSize: 13 }}>Google only confirms who you are. It does not give us access to your Drive. Your admin needs to have added your email first.</Body>
+          <Body muted style={{ textAlign: 'center' }}>or use your email</Body>
+        </>
+      )}
       {mode === 'up' && <Field label="Your name" value={name} onChangeText={setName} autoCapitalize="words" />}
       {mode === 'up' && <Field label="Organisation" value={org} onChangeText={setOrg} autoCapitalize="words" />}
       <Field label="Email" value={email} onChangeText={setEmail} keyboardType="email-address" autoComplete="email" />

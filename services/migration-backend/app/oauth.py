@@ -118,7 +118,7 @@ async def _who(provider: str, access_token: str) -> str | None:
 
 async def finish(db, state: str, code: str) -> dict:
     """Called by the provider's redirect. The one-time state ties the call to the person who started it."""
-    st = await db.oauth_states.find_one_and_delete({"_id": state})
+    st = await db.oauth_states.find_one_and_delete({"_id": state, "purpose": {"$exists": False}})   # drive connection states only
     if not st or st["expires_at"] < now().isoformat():
         raise HTTPException(400, "This sign-in link expired. Start again from the app.")
     tok = await _token_call(st["provider"], {"grant_type": "authorization_code", "code": code,
