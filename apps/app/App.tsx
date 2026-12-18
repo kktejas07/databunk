@@ -5,11 +5,12 @@ import { Connection, setSignedOutHandler } from './src/api';
 import { clearTokens, loadTokens } from './src/storage';
 import { ConnectionsScreen } from './src/screens/Connections';
 import { HealthScreen } from './src/screens/HealthReport';
+import { MoveScreen } from './src/screens/Move';
 import { SignInScreen } from './src/screens/SignIn';
 import { completeWebSignIn } from './src/googleSignIn';
 import { colors } from './src/theme';
 
-type Route = { name: 'loading' } | { name: 'signin' } | { name: 'accounts' } | { name: 'health'; connection: Connection };
+type Route = { name: 'loading' } | { name: 'signin' } | { name: 'accounts' } | { name: 'health'; connection: Connection } | { name: 'move'; connection: Connection };
 
 export default function App() {
   const [route, setRoute] = useState<Route>({ name: 'loading' });
@@ -33,7 +34,8 @@ export default function App() {
           {route.name === 'loading' && <ActivityIndicator color={colors.primary} />}
           {route.name === 'signin' && <SignInScreen notice={notice} onDone={() => setRoute({ name: 'accounts' })} />}
           {route.name === 'accounts' && <ConnectionsScreen onCheck={(c) => setRoute({ name: 'health', connection: c })} onSignOut={signOut} />}
-          {route.name === 'health' && <HealthScreen connection={route.connection} onBack={() => setRoute({ name: 'accounts' })} />}
+          {route.name === 'health' && <HealthScreen connection={route.connection} onBack={() => setRoute({ name: 'accounts' })} onMove={() => setRoute({ name: 'move', connection: route.connection })} />}
+          {route.name === 'move' && <MoveScreen source={route.connection} onBack={() => setRoute({ name: 'accounts' })} />}
         </View>
       </ScrollView>
     </SafeAreaView>

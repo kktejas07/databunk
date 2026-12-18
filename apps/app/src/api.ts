@@ -95,3 +95,38 @@ export const startConnect = (provider: Connection['provider'], access: Connectio
 export const disconnect = (id: string) => api<{ disconnected: boolean }>(`/connections/${id}`, { method: 'DELETE' });
 export const runHealthCheck = (c: Connection, idle_days: number) =>
   api<Health>('/cloud/health-check', { method: 'POST', body: JSON.stringify({ provider: c.provider, connection_id: c._id, idle_days }) });
+
+// ---- Moving files between two cloud accounts ----
+export type Layout = 'keep' | 'by_type' | 'by_type_year';
+export type Bucket = { files: number; bytes: number };
+export type Plan = {
+  status: string;
+  summary: { scanned: Bucket; transfer?: Bucket; skip?: Bucket; block?: Bucket; pending_approval?: Bucket; idle_skipped: number; duplicates: number; junk: number };
+  preflight: { code: string; blocking: boolean; message: string }[];
+};
+export type LayoutPreview = { layout: Layout; files: number; renamed_to_avoid_clash: number; folders: unknown };
+export type Progress = { pending: Bucket; verified: Bucket; failed: Bucket; percent: number; status: string };
+export type RelayResult = { verified: number; failed: number; remaining: number; paused_for_quota: boolean; retry_after_seconds: number | null };
+export type Report = {
+  totals: Record<string, Bucket>;
+  recommendations: string[];
+  failed_files: { path: string; size: number; reason: string }[];
+  verification: { verified_files: number; hash_mismatches: number };
+  audit: { ok: boolean; head?: string; entries?: number };
+};
+
+const post = <T,>(path: string, body?: object) => api<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined });
+
+export const createMoveJob = (from: Connection, to: Connection) =>
+  post<{ id: string }>('/jobs', { source_type: 'cloud', source_cloud_provider: from.provider, target_type: 'cloud', cloud_provider: to.provider, transport: 'cloud' });
+export const scanJob = (id: string, from: Connection) => post<{ files?: number }>(`/jobs/${id}/cloud/scan`, { source_connection_id: from._id });
+export const analyzeJob = (id: string, skip_idle_days: number | null) => post<Plan>(`/jobs/${id}/analyze`, skip_idle_days ? { skip_idle_days } : {});
+export const previewLayout = (id: string, layout: Layout) => post<LayoutPreview>(`/jobs/${id}/organize`, { layout, preview: true });
+export const saveLayout = (id: string, layout: Layout) => post<LayoutPreview>(`/jobs/${id}/organize`, { layout, preview: false });
+export const approveJob = (id: string) => post<{ status: string }>(`/jobs/${id}/approve`);
+export const startJob = (id: string) => post<{ status: string }>(`/jobs/${id}/start`);
+export const relayJob = (id: string, from: Connection, to: Connection) =>
+  post<RelayResult>(`/jobs/${id}/cloud/relay`, { source_connection_id: from._id, target_connection_id: to._id, confirm_server_relay: true, max_files: 200 });
+export const jobProgress = (id: string) => api<Progress>(`/jobs/${id}/progress`);
+export const finishJob = (id: string) => post<{ status: string; failed_files: number; recommendations: string[] }>(`/jobs/${id}/finish`);
+export const readReport = (id: string) => api<Report>(`/jobs/${id}/report`);

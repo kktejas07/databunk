@@ -41,3 +41,8 @@ Add people first (Team and roles, or `POST /api/org/users` with no password); on
 ## Not covered by tests yet
 Checked in a browser against the real backend with a simulated Google and Drive. Not run on a phone, and not against real Google or Microsoft.
 Phone-to-phone transfer (USB, Wi-Fi Direct) will need native code; the Kotlin engine in `engine/` is the plan for that.
+
+## Moving files (Health report > Plan a move)
+Pick a destination account (needs full access), a folder layout and whether to skip long-unused files. The app builds the plan
+(nothing is copied yet), you approve it, then files are copied in batches of 200 with live progress, and a report is shown.
+If Google or Microsoft slows the copy down, the app pauses and offers Continue; verified files are never copied again.
