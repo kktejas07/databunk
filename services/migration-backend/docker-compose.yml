@@ -1,0 +1,60 @@
+name: databunk-migration
+
+# A SECOND Dokploy application, separate from the coming-soon site in the repo root.
+# In Dokploy: Create Service > Compose, repository kktejas07/databunk, compose path
+#   services/migration-backend/docker-compose.yml
+# then add a domain for service "backend" on port 8000 (for example app-api.studentalumni.ai) and fill the Environment tab.
+# Secrets live only in that Environment tab, never in the repository.
+
+services:
+  backend:
+    build:
+      context: .
+    restart: unless-stopped
+    environment:
+      MONGO_URL: mongodb://${MONGO_USER:-databunk}:${MONGO_PASSWORD:?Set MONGO_PASSWORD}@mongo:27017/?authSource=admin
+      DB_NAME: ${DB_NAME:-migration}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a long random value}
+      TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:?Set TOKEN_ENC_KEY (see apps/app/README.md). Keep a copy somewhere safe}
+      OAUTH_REDIRECT_BASE: ${OAUTH_REDIRECT_BASE:?Set OAUTH_REDIRECT_BASE to this backend's public address}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+      APP_RETURN_URLS: ${APP_RETURN_URLS:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    depends_on:
+      mongo:
+        condition: service_healthy
+    expose:
+      - '8000'
+    networks:
+      - internal
+      - dokploy-network
+
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER:-databunk}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD:?Set MONGO_PASSWORD}
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '--eval', 'db.adminCommand("ping").ok']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks:
+      - internal          # not on dokploy-network and no published port: only the backend can reach it
+
+volumes:
+  mongo-data:
+
+networks:
+  internal:
+    driver: bridge
+  dokploy-network:
+    external: true
