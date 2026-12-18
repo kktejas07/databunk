@@ -80,7 +80,7 @@ async def scan(job_id: str, user: dict, source: CloudProvider, hash_missing: boo
             for off in range(0, rf.size, chunk_size):
                 h.update(await source.read(rf.path, off, min(chunk_size, rf.size - off)))
             sha = h.hexdigest()
-        pending.append(J.FileIn(path=rf.path, size=rf.size, sha256=sha, mime=rf.mime, modified_at=rf.modified_at))
+        pending.append(J.FileIn(path=rf.path, size=rf.size, sha256=sha, mime=rf.mime, modified_at=rf.modified_at, accessed_at=rf.accessed_at))
         files += 1
         bytes_ += rf.size
         if len(pending) >= batch:

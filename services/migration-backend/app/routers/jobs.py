@@ -1,7 +1,7 @@
 import asyncio
 import hashlib
 import math
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -189,17 +189,29 @@ async def upload_manifest(job_id: str, body: ManifestIn, user: dict = Depends(ca
     return {"status": status, "files": count}
 
 
+class AnalyzeIn(BaseModel):
+    # Admin choice: also skip files not opened or edited for this many days. Policy blocks and approvals still win.
+    skip_idle_days: int | None = Field(None, ge=30, le=3650)
+
+
+def _last_used(f: dict):
+    times = [datetime.fromisoformat(f[k]) for k in ("modified_at", "accessed_at") if f.get(k)]
+    return max(times) if times else None
+
+
 @router.post("/jobs/{job_id}/analyze")
-async def analyze_job(job_id: str, user: dict = Depends(can_operate)):
+async def analyze_job(job_id: str, body: AnalyzeIn | None = None, user: dict = Depends(can_operate)):
     """Run duplicate, stale, large, junk and sensitivity checks, then apply policy."""
     db = get_db()
     job = await get_job(db, user, job_id)
     _need(job, "scanned", "planned")
-    fields = {"path": 1, "size": 1, "sha256": 1, "modified_at": 1, "phash": 1, "device_label": 1}
+    fields = {"path": 1, "size": 1, "sha256": 1, "modified_at": 1, "accessed_at": 1, "phash": 1, "device_label": 1}
     files = [f async for f in db.files.find({"job_id": job_id}, fields)]
     analysis.analyze(files, now(), settings.stale_days, settings.large_bytes)
     rules = await policy.load_rules(db, job["org_id"])
 
+    idle_cutoff = now() - timedelta(days=body.skip_idle_days) if body and body.skip_idle_days else None
+    idle_skipped = 0
     totals: dict[str, dict] = {}
     by_rule: dict[str, int] = {}
     ops = []
@@ -209,6 +221,11 @@ async def analyze_job(job_id: str, user: dict = Depends(can_operate)):
                  "is_junk": f["flags"]["junk"], "transport": job["transport"], "target_type": job["target_type"]}
         action, rule_name = policy.evaluate(rules, facts)
         decision = policy.DECISION[action]
+        if idle_cutoff and decision == "transfer":
+            used = _last_used(f)
+            if used and used < idle_cutoff:
+                decision, rule_name, action = "skip", "Skipped as idle (admin choice)", "skip"
+                idle_skipped += 1
         chunks = math.ceil(f["size"] / job["chunk_size"])
         ops.append(UpdateOne({"_id": f["_id"]}, {"$set": {
             "classification": f["classification"], "flags": f["flags"], "decision": decision,
@@ -229,6 +246,7 @@ async def analyze_job(job_id: str, user: dict = Depends(can_operate)):
         "stale": sum(1 for f in files if f["flags"]["stale"]),
         "large": sum(1 for f in files if f["flags"]["large"]),
         "junk": sum(1 for f in files if f["flags"]["junk"]),
+        "idle_skipped": idle_skipped,
     }
     preflight = await _preflight(db, job, totals.get("transfer", {}).get("bytes", 0))
     await db.jobs.update_one({"_id": job_id}, {"$set": {"status": "planned", "totals": summary, "preflight": preflight}})

@@ -96,3 +96,25 @@ async def test_endpoint_returns_report_stores_it_audits_and_needs_admin(client):
     assert (await client.get("/api/audit/verify", headers=auth(owner))).json()["ok"] is True
     assert (await client.post("/api/cloud/health-check", headers=auth(owner), json={"provider": "nope", "token": "t"})).status_code == 501
     assert (await client.post("/api/cloud/health-check", json={"provider": "google_drive", "token": "t"})).status_code in (401, 403)
+
+
+async def test_admin_can_skip_idle_files_in_the_plan(client):
+    old, recent = "2020-01-01T00:00:00Z", "2026-12-01T00:00:00Z"
+    files = [rf("old.txt", b"OLD", modified=old), rf("opened.txt", b"OPN", modified=old, viewed=recent),
+             rf("new.txt", b"NEW", modified=recent), rf("passport.pdf", b"PP", modified=old)]
+    cloudcopy.PROVIDERS["google_drive"] = lambda tok: FakeDrive(files)
+    cloudcopy.PROVIDERS["onedrive"] = lambda tok: FakeDrive([])
+    owner, _ = await register(client, "idle@acme.test", "idle")
+    job = (await client.post("/api/jobs", headers=auth(owner), json={
+        "source_type": "cloud", "source_cloud_provider": "google_drive", "target_type": "cloud",
+        "cloud_provider": "onedrive", "transport": "cloud", "chunk_size": 1024 * 1024})).json()["id"]
+    assert (await client.post(f"/api/jobs/{job}/cloud/scan", headers=auth(owner), json={"source_token": "t"})).status_code == 200
+    r = await client.post(f"/api/jobs/{job}/analyze", headers=auth(owner), json={"skip_idle_days": 365})
+    assert r.status_code == 200, r.text
+    assert r.json()["summary"]["idle_skipped"] == 2        # old.txt and passport.pdf (default policy allows both)
+    docs = {f["path"]: f async for f in client.database.files.find({"job_id": job})}
+    assert docs["old.txt"]["decision"] == "skip" and docs["old.txt"]["rule"] == "Skipped as idle (admin choice)"
+    assert docs["opened.txt"]["decision"] == "transfer" and docs["new.txt"]["decision"] == "transfer"
+    # Without the option nothing is skipped as idle.
+    r = await client.post(f"/api/jobs/{job}/analyze", headers=auth(owner))
+    assert r.json()["summary"]["idle_skipped"] == 0
