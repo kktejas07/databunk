@@ -1,0 +1,155 @@
+"""Sign-in to Google Drive and OneDrive (OAuth 2.0, authorization-code flow, done on the server).
+
+What is stored: one long-lived REFRESH token per connection, encrypted with TOKEN_ENC_KEY (Fernet). Short-lived access tokens
+are fetched when needed and kept only in memory. The client secret and the key live in the server environment.
+A person can disconnect at any time; that deletes the stored token and asks the provider to revoke it.
+"""
+import secrets
+from datetime import timedelta
+from urllib.parse import urlencode
+
+import httpx
+from cryptography.fernet import Fernet, InvalidToken
+from fastapi import HTTPException
+
+from .config import settings
+from .security import new_id, now
+
+PROVIDERS = {
+    "google_drive": {
+        "label": "Google Drive",
+        "auth_url": "https://accounts.google.com/o/oauth2/v2/auth",
+        "token_url": "https://oauth2.googleapis.com/token",
+        "revoke_url": "https://oauth2.googleapis.com/revoke",
+        "scopes": {"read": ["https://www.googleapis.com/auth/drive.readonly"],
+                   "full": ["https://www.googleapis.com/auth/drive"]},
+        "extra": {"access_type": "offline", "prompt": "consent", "include_granted_scopes": "true"},
+        "id": lambda: settings.google_client_id, "secret": lambda: settings.google_client_secret,
+        "path": "google",
+    },
+    "onedrive": {
+        "label": "OneDrive",
+        "auth_url": "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+        "token_url": "https://login.microsoftonline.com/common/oauth2/v2.0/token",
+        "revoke_url": None,
+        "scopes": {"read": ["Files.Read.All", "offline_access"], "full": ["Files.ReadWrite.All", "offline_access"]},
+        "extra": {"prompt": "select_account"},
+        "id": lambda: settings.microsoft_client_id, "secret": lambda: settings.microsoft_client_secret,
+        "path": "microsoft",
+    },
+}
+STATE_MINUTES = 10
+
+# Tests replace this to talk to a simulated provider.
+http_client = lambda: httpx.AsyncClient(timeout=30)   # noqa: E731
+
+
+def by_path(path: str) -> str:
+    for name, p in PROVIDERS.items():
+        if p["path"] == path:
+            return name
+    raise HTTPException(404, "Unknown provider")
+
+
+def _fernet() -> Fernet:
+    if not settings.token_enc_key:
+        raise HTTPException(503, "Cloud sign-in is not set up on this server (TOKEN_ENC_KEY is missing)")
+    try:
+        return Fernet(settings.token_enc_key.encode())
+    except ValueError:
+        raise HTTPException(503, "TOKEN_ENC_KEY is not a valid Fernet key")
+
+
+def seal(text: str) -> str:
+    return _fernet().encrypt(text.encode()).decode()
+
+
+def unseal(blob: str) -> str:
+    try:
+        return _fernet().decrypt(blob.encode()).decode()
+    except InvalidToken:
+        raise HTTPException(409, "Stored sign-in cannot be read with the current key. Reconnect the account.")
+
+
+def redirect_uri(provider: str) -> str:
+    return f"{settings.oauth_redirect_base}/api/oauth/{PROVIDERS[provider]['path']}/callback"
+
+
+def _config(provider: str) -> dict:
+    cfg = PROVIDERS[provider]
+    if not (cfg["id"]() and cfg["secret"]() and settings.oauth_redirect_base):
+        raise HTTPException(503, f"{cfg['label']} sign-in is not set up on this server")
+    return cfg
+
+
+async def start(db, user: dict, provider: str, access: str) -> str:
+    cfg = _config(provider)
+    _fernet()                                           # fail early if the key is missing
+    state = secrets.token_urlsafe(32)
+    await db.oauth_states.insert_one({"_id": state, "user_id": user["_id"], "org_id": user["org_id"], "provider": provider,
+                                      "access": access, "expires_at": (now() + timedelta(minutes=STATE_MINUTES)).isoformat()})
+    params = {"client_id": cfg["id"](), "redirect_uri": redirect_uri(provider), "response_type": "code",
+              "scope": " ".join(cfg["scopes"][access]), "state": state, **cfg["extra"]}
+    return f"{cfg['auth_url']}?{urlencode(params)}"
+
+
+async def _token_call(provider: str, data: dict) -> dict:
+    cfg = _config(provider)
+    async with http_client() as c:
+        r = await c.post(cfg["token_url"], data={**data, "client_id": cfg["id"](), "client_secret": cfg["secret"]()})
+    body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
+    if r.status_code != 200:
+        return {"error": body.get("error", f"http_{r.status_code}")}
+    return body
+
+
+async def _who(provider: str, access_token: str) -> str | None:
+    """Account email, for display only. Best effort."""
+    url = ("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)" if provider == "google_drive"
+           else "https://graph.microsoft.com/v1.0/me?$select=userPrincipalName")
+    try:
+        async with http_client() as c:
+            r = await c.get(url, headers={"Authorization": f"Bearer {access_token}"})
+        j = r.json()
+        return (j.get("user") or {}).get("emailAddress") or j.get("userPrincipalName")
+    except Exception:
+        return None
+
+
+async def finish(db, state: str, code: str) -> dict:
+    """Called by the provider's redirect. The one-time state ties the call to the person who started it."""
+    st = await db.oauth_states.find_one_and_delete({"_id": state})
+    if not st or st["expires_at"] < now().isoformat():
+        raise HTTPException(400, "This sign-in link expired. Start again from the app.")
+    tok = await _token_call(st["provider"], {"grant_type": "authorization_code", "code": code,
+                                             "redirect_uri": redirect_uri(st["provider"])})
+    if "error" in tok or not tok.get("access_token"):
+        raise HTTPException(400, "The provider did not accept the sign-in.")
+    if not tok.get("refresh_token"):
+        raise HTTPException(400, "The provider gave no long-lived access. Remove Databunk from your account's connected apps and try again.")
+    conn = {"_id": new_id(), "org_id": st["org_id"], "user_id": st["user_id"], "provider": st["provider"],
+            "access": st["access"], "account": await _who(st["provider"], tok["access_token"]),
+            "refresh_token": seal(tok["refresh_token"]), "status": "connected", "created_at": now().isoformat()}
+    await db.cloud_connections.insert_one(conn)
+    return conn
+
+
+async def access_token(db, conn: dict) -> str:
+    """A fresh short-lived access token, never stored."""
+    tok = await _token_call(conn["provider"], {"grant_type": "refresh_token", "refresh_token": unseal(conn["refresh_token"])})
+    if "error" in tok or not tok.get("access_token"):
+        await db.cloud_connections.update_one({"_id": conn["_id"]}, {"$set": {"status": "needs_reconnect"}})
+        raise HTTPException(409, "The cloud account needs to be connected again.")
+    if tok.get("refresh_token"):        # Microsoft rotates refresh tokens
+        await db.cloud_connections.update_one({"_id": conn["_id"]}, {"$set": {"refresh_token": seal(tok["refresh_token"])}})
+    return tok["access_token"]
+
+
+async def revoke(conn: dict) -> None:
+    cfg = PROVIDERS[conn["provider"]]
+    if cfg["revoke_url"]:
+        try:
+            async with http_client() as c:
+                await c.post(cfg["revoke_url"], data={"token": unseal(conn["refresh_token"])})
+        except Exception:
+            pass        # we still delete our copy

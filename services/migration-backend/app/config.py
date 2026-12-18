@@ -20,6 +20,14 @@ class Settings:
     max_file_attempts = 3
     anthropic_api_key = os.getenv("ANTHROPIC_API_KEY", "")
     agent_model = os.getenv("AGENT_MODEL", "claude-sonnet-5-5")
+    # Cloud sign-in (OAuth). Client secrets and the encryption key belong in the server's environment, never in the repo.
+    google_client_id = os.getenv("GOOGLE_CLIENT_ID", "")
+    google_client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "")
+    microsoft_client_id = os.getenv("MICROSOFT_CLIENT_ID", "")
+    microsoft_client_secret = os.getenv("MICROSOFT_CLIENT_SECRET", "")
+    oauth_redirect_base = os.getenv("OAUTH_REDIRECT_BASE", "").rstrip("/")   # e.g. https://databunk-api.studentalumni.ai
+    app_return_url = os.getenv("APP_RETURN_URL", "")                         # where to send the person after Google or Microsoft
+    token_enc_key = os.getenv("TOKEN_ENC_KEY", "")                           # Fernet key: python -c "from cryptography.fernet import Fernet as F;print(F.generate_key().decode())"
 
 
 settings = Settings()

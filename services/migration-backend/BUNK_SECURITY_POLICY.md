@@ -59,3 +59,14 @@ marked as untrusted file metadata. It has not been tested with a real MCP client
 - Scoped to the registering organisation. An agent can fetch only the tasks it created.
 - Results are marked as untrusted file metadata. Each agent is limited to 20 tasks per 10 minutes. Every task (including rejected ones) is audited as `a2a_task`, and registration and revocation are audited too.
 - Not validated against a specific A2A spec version or a real A2A client.
+
+
+## Cloud sign-in: Google Drive and OneDrive (Enforced)
+
+- People sign in on Google's or Microsoft's own page. Databunk never sees their password.
+- Only an admin can connect an account. Access is "read" (look and copy out) or "full" (also copy in). A read-only connection cannot be used as a destination.
+- Stored: one refresh token per connection, encrypted with the server's TOKEN_ENC_KEY. Short-lived access tokens are fetched when needed and never stored. Bunk and the assistant tools never return either.
+- The client secret and the key live only in the server's environment, never in the repository.
+- The sign-in link carries a one-time state that expires after 10 minutes. The result page never shows anything taken from the address.
+- Disconnecting deletes the stored token and asks the provider to revoke it. A revoked or expired sign-in marks the connection "needs reconnect".
+- Connecting and disconnecting are written to the audit log with the provider and account email, never the token.

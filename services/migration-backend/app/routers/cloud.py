@@ -5,7 +5,7 @@ from typing import Literal
 
 from pymongo import UpdateOne
 
-from .. import audit, cloudcopy, health, organize
+from .. import audit, cloudcopy, health, oauth, organize
 from .. import connectors  # noqa: F401  (registers the built-in connectors)
 from ..security import can_admin, new_id, now
 from .jobs import get_db, get_job, _need
@@ -18,14 +18,34 @@ async def _close(p):
         await p.aclose()
 
 
+async def _token(user: dict, provider: str, token: str | None, connection_id: str | None, write: bool = False) -> str:
+    """Either a one-off token from the caller, or a saved connection (signed in earlier through /oauth/start)."""
+    if bool(token) == bool(connection_id):
+        raise HTTPException(400, "Send either a token or a connection_id, not both")
+    if token:
+        return token
+    db = get_db()
+    conn = await db.cloud_connections.find_one({"_id": connection_id, "org_id": user["org_id"]})
+    if not conn:
+        raise HTTPException(404, "Connection not found")
+    if conn["provider"] != provider:
+        raise HTTPException(409, f"That connection is for {conn['provider']}, not {provider}")
+    if write and conn["access"] != "full":
+        raise HTTPException(409, "This connection was made with read-only access. Reconnect it with full access to copy into it.")
+    return await oauth.access_token(db, conn)
+
+
 class ScanIn(BaseModel):
-    source_token: str = Field(min_length=1, max_length=4096)
+    source_token: str | None = Field(None, min_length=1, max_length=4096)
+    source_connection_id: str | None = None
     hash_missing: bool = False
 
 
 class RelayIn(BaseModel):
-    source_token: str = Field(min_length=1, max_length=4096)
-    target_token: str = Field(min_length=1, max_length=4096)
+    source_token: str | None = Field(None, min_length=1, max_length=4096)
+    target_token: str | None = Field(None, min_length=1, max_length=4096)
+    source_connection_id: str | None = None
+    target_connection_id: str | None = None
     confirm_server_relay: bool = False
     max_files: int = Field(1000, ge=1, le=5000)
 
@@ -37,7 +57,8 @@ async def cloud_scan(job_id: str, body: ScanIn, user: dict = Depends(can_admin))
     _need(job, "created", "scanning")
     if job.get("source_type") != "cloud":
         raise HTTPException(409, "This job's source is not a cloud")
-    src = cloudcopy.make_provider(job["source_cloud_provider"], body.source_token)
+    src = cloudcopy.make_provider(job["source_cloud_provider"], await _token(
+        user, job["source_cloud_provider"], body.source_token, body.source_connection_id))
     try:
         return await cloudcopy.scan(job_id, user, src, body.hash_missing, job["chunk_size"])
     finally:
@@ -52,8 +73,10 @@ async def cloud_relay(job_id: str, body: RelayIn, user: dict = Depends(can_admin
     job = await get_job(get_db(), user, job_id)
     if job.get("source_type") != "cloud":
         raise HTTPException(409, "This job's source is not a cloud")
-    src = cloudcopy.make_provider(job["source_cloud_provider"], body.source_token)
-    dst = cloudcopy.make_provider(job["cloud_provider"], body.target_token)
+    src = cloudcopy.make_provider(job["source_cloud_provider"], await _token(
+        user, job["source_cloud_provider"], body.source_token, body.source_connection_id))
+    dst = cloudcopy.make_provider(job["cloud_provider"], await _token(
+        user, job["cloud_provider"], body.target_token, body.target_connection_id, write=True))
     try:
         return await cloudcopy.relay(job_id, user, src, dst, max_files=body.max_files)
     finally:
@@ -63,7 +86,8 @@ async def cloud_relay(job_id: str, body: RelayIn, user: dict = Depends(can_admin
 
 class HealthIn(BaseModel):
     provider: str = Field(min_length=1, max_length=40)
-    token: str = Field(min_length=1, max_length=4096)
+    token: str | None = Field(None, min_length=1, max_length=4096)
+    connection_id: str | None = None
     idle_days: int = Field(365, ge=30, le=3650)
 
 
@@ -71,7 +95,7 @@ class HealthIn(BaseModel):
 async def health_check(body: HealthIn, user: dict = Depends(can_admin)):
     """Right after connecting: reads file metadata only (nothing downloaded, changed or deleted) and reports duplicates,
     same-name files, idle files by age and junk, with how much a migration could skip. The token is used in memory only."""
-    prov = cloudcopy.make_provider(body.provider, body.token)
+    prov = cloudcopy.make_provider(body.provider, await _token(user, body.provider, body.token, body.connection_id))
     try:
         files = [f async for f in prov.list_files()]
         skipped = getattr(prov, "skipped_native", 0)

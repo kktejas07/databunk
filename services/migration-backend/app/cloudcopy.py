@@ -5,7 +5,8 @@ memory one chunk at a time and are never written to disk or logged, but they do 
 server. An admin must confirm that explicitly for each run, and every run is audited.
 
 Provider clients (Google Drive, OneDrive, Dropbox, S3) implement `CloudProvider`. None ships in this build: only the interface,
-the copier and an in-memory fake used by the tests. Access tokens are passed per run, used in memory and never stored.
+the copier and an in-memory fake used by the tests. Access tokens are used in memory and never stored. They come either from the caller per run or from a saved connection, where only an
+encrypted refresh token is kept (see oauth.py) and a fresh access token is fetched each time.
 """
 import asyncio
 import hashlib
