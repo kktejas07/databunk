@@ -5,7 +5,7 @@ from typing import Literal
 
 from pymongo import UpdateOne
 
-from .. import cloudauth, audit, cloudcopy, health, oauth, organize
+from .. import background, cloudauth, audit, cloudcopy, health, oauth, organize
 from .. import connectors  # noqa: F401  (registers the built-in connectors)
 from ..security import can_admin, new_id, now
 from .jobs import get_db, get_job, _need
@@ -156,3 +156,55 @@ async def organize_job(job_id: str, body: OrganizeIn, user: dict = Depends(can_a
     await audit.record(db, user["org_id"], user["_id"], "layout_chosen", job_id,
                        {"layout": body.layout, "files": len(docs), "renamed_to_avoid_clash": len(renamed)})
     return {**result, "saved": True}
+
+
+# ---- Copy on the server, so it carries on after the app is closed ----
+
+class BackgroundIn(BaseModel):
+    source_connection_id: str
+    target_connection_id: str
+    confirm_server_relay: bool = False
+    export_google_native: bool = False
+
+
+def _run_public(r: dict) -> dict:
+    return {k: r.get(k) for k in ("status", "verified", "failed", "remaining", "resume_at", "error", "started_at", "updated_at")}
+
+
+@router.post("/jobs/{job_id}/cloud/relay/background")
+async def relay_in_background(job_id: str, body: BackgroundIn, user: dict = Depends(can_admin)):
+    """Starts (or continues) the copy on the server. Needs saved connections, because a one-off token would not outlive this request."""
+    if not body.confirm_server_relay:
+        raise HTTPException(400, "Confirm that file content will pass through this server (confirm_server_relay=true)")
+    db = get_db()
+    job = await get_job(db, user, job_id)
+    _need(job, "transferring")
+    if job.get("source_type") != "cloud" or job.get("target_type") != "cloud":
+        raise HTTPException(409, "Background copy is only for cloud-to-cloud jobs")
+    conns = []
+    for cid, provider, write in ((body.source_connection_id, job["source_cloud_provider"], False), (body.target_connection_id, job["cloud_provider"], True)):
+        await _token(user, provider, None, cid, write=write)            # same checks as a normal copy; the token itself is discarded
+        conns.append(await db.cloud_connections.find_one({"_id": cid, "org_id": user["org_id"]}))
+    run = await background.start(job, user, conns[0], conns[1], body.export_google_native)
+    await audit.record(db, job["org_id"], user["_id"], "cloud_background_started", job_id, {"source": conns[0]["provider"], "target": conns[1]["provider"]})
+    return _run_public(run)
+
+
+@router.get("/jobs/{job_id}/cloud/relay/background")
+async def background_status(job_id: str, user: dict = Depends(can_admin)):
+    db = get_db()
+    await get_job(db, user, job_id)
+    run = await db.bg_runs.find_one({"_id": job_id, "org_id": user["org_id"]})
+    return _run_public(run) if run else {"status": "none"}
+
+
+@router.delete("/jobs/{job_id}/cloud/relay/background")
+async def background_cancel(job_id: str, user: dict = Depends(can_admin)):
+    """Stops after the file being copied. Files already verified stay verified, and the copy can be continued later."""
+    db = get_db()
+    await get_job(db, user, job_id)
+    r = await db.bg_runs.update_one({"_id": job_id, "org_id": user["org_id"], "status": {"$in": ["running", "paused_quota"]}}, {"$set": {"status": "cancelling"}})
+    if not r.modified_count:
+        raise HTTPException(409, "No background copy is running for this job")
+    await audit.record(db, user["org_id"], user["_id"], "cloud_background_cancelled", job_id)
+    return {"cancelling": True}
