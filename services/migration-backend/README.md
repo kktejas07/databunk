@@ -57,6 +57,8 @@ None of the Dropbox, S3, SFTP, WebDAV or export code has been run against the re
 owner, admin, operator, user: run migrations. auditor: read-only, can read the audit log.
 Only owner and admin manage users and policy, and approve plans that include restricted files.
 
+Team: `GET /api/org/users`, `PATCH /api/org/users/{id}/role`, `DELETE /api/org/users/{id}` (plus `POST /api/org/users` to add). The owner's role is fixed, nobody changes their own access, only the owner can make or change an admin, and a removed person's sign-in stops at once. All changes are in the audit chain.
+
 ## Known limits
 
 - The audit chain is written by one process at a time. Running several API workers needs a MongoDB

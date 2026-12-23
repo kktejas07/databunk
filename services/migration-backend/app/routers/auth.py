@@ -105,3 +105,58 @@ async def add_user(body: NewUser, admin: dict = Depends(can_admin)):
     await audit.record(db, admin["org_id"], admin["_id"], "user_added",
                        detail={"user_id": user["_id"], "role": body.role, "password_set": bool(body.password)})
     return public(user)
+
+
+# ---- Team: list people, change a role, remove someone. Every change is in the audit chain.
+
+class RoleIn(BaseModel):
+    role: Literal["admin", "operator", "auditor", "user"]
+
+
+def _team_row(u: dict) -> dict:
+    return {"id": u["_id"], "email": u["email"], "name": u.get("name"), "role": u["role"], "created_at": u.get("created_at"),
+            "sign_in": ["password"] * bool(u.get("password")) + ["google"] * bool(u.get("google_sub"))}
+
+
+async def _target(db, admin: dict, user_id: str) -> dict:
+    """The person being changed, in the same organisation. The owner and yourself are never changed here, and only the owner
+    can change an admin, so an admin cannot promote themselves or lock out another admin."""
+    u = await db.users.find_one({"_id": user_id, "org_id": admin["org_id"]})
+    if not u:
+        raise HTTPException(404, "User not found")
+    if u["_id"] == admin["_id"]:
+        raise HTTPException(409, "You cannot change your own access")
+    if u["role"] == "owner":
+        raise HTTPException(409, "The owner's access cannot be changed")
+    if u["role"] == "admin" and admin["role"] != "owner":
+        raise HTTPException(403, "Only the owner can change an admin")
+    return u
+
+
+@router.get("/org/users")
+async def list_users(admin: dict = Depends(can_admin)):
+    rows = [_team_row(u) async for u in get_db().users.find({"org_id": admin["org_id"]}).sort("created_at", 1)]
+    return rows
+
+
+@router.patch("/org/users/{user_id}/role")
+async def change_role(user_id: str, body: RoleIn, admin: dict = Depends(can_admin)):
+    db = get_db()
+    u = await _target(db, admin, user_id)
+    if body.role == "admin" and admin["role"] != "owner":
+        raise HTTPException(403, "Only the owner can make someone an admin")
+    if u["role"] != body.role:
+        await db.users.update_one({"_id": u["_id"]}, {"$set": {"role": body.role}})
+        await audit.record(db, admin["org_id"], admin["_id"], "user_role_changed",
+                           detail={"user_id": u["_id"], "from": u["role"], "to": body.role})
+    return _team_row({**u, "role": body.role})
+
+
+@router.delete("/org/users/{user_id}")
+async def remove_user(user_id: str, admin: dict = Depends(can_admin)):
+    db = get_db()
+    u = await _target(db, admin, user_id)
+    await db.users.delete_one({"_id": u["_id"]})
+    await db.refresh_tokens.delete_many({"user_id": u["_id"]})      # their sign-in stops working at once
+    await audit.record(db, admin["org_id"], admin["_id"], "user_removed", detail={"user_id": u["_id"], "role": u["role"]})
+    return {"removed": True}
