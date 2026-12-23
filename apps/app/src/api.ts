@@ -10,10 +10,11 @@ export class ApiError extends Error {
 
 export type Connection = {
   _id: string;
-  provider: 'google_drive' | 'onedrive';
+  provider: 'google_drive' | 'onedrive' | 'dropbox' | 's3' | 'sftp' | 'webdav';
+  kind?: 'oauth' | 'aws_role' | 'password';
   access: 'read' | 'full';
   account: string | null;
-  status: 'connected' | 'needs_reconnect';
+  status: 'connected' | 'needs_reconnect' | 'pending';
   created_at: string;
 };
 
@@ -90,8 +91,18 @@ export const signIn = (email: string, password: string) => authCall('/auth/login
 export const register = (b: { email: string; password: string; name: string; org_name: string }) => authCall('/auth/register', b);
 
 export const listConnections = () => api<Connection[]>('/connections');
-export const startConnect = (provider: Connection['provider'], access: Connection['access']) =>
+export const startConnect = (provider: 'google_drive' | 'onedrive' | 'dropbox', access: Connection['access']) =>
   api<{ authorize_url: string }>('/oauth/start', { method: 'POST', body: JSON.stringify({ provider, access }) });
+
+// ---- What can be connected, and the non-sign-in ways to connect ----
+export type ProviderInfo = { id: string; label: string; kind: 'oauth' | 'aws_role' | 'password' | 'device'; available: boolean; note: string };
+export const listProviders = () => api<ProviderInfo[]>('/providers');
+export const s3Start = (b: { bucket: string; prefix: string; region: string; access: Connection['access'] }) =>
+  api<{ connection_id: string; template: string }>('/connections/s3/start', { method: 'POST', body: JSON.stringify(b) });
+export const s3Verify = (id: string, role_arn: string) =>
+  api<Connection>(`/connections/s3/${id}/verify`, { method: 'POST', body: JSON.stringify({ role_arn }) });
+export type ServerLogin = { provider: 'sftp' | 'webdav'; access: Connection['access']; host?: string; port?: number; url?: string; username: string; password: string; base_path: string };
+export const connectServer = (b: ServerLogin) => api<Connection>('/connections/server', { method: 'POST', body: JSON.stringify(b) });
 export const disconnect = (id: string) => api<{ disconnected: boolean }>(`/connections/${id}`, { method: 'DELETE' });
 export const runHealthCheck = (c: Connection, idle_days: number) =>
   api<Health>('/cloud/health-check', { method: 'POST', body: JSON.stringify({ provider: c.provider, connection_id: c._id, idle_days }) });
@@ -119,14 +130,17 @@ const post = <T,>(path: string, body?: object) => api<T>(path, { method: 'POST',
 
 export const createMoveJob = (from: Connection, to: Connection) =>
   post<{ id: string }>('/jobs', { source_type: 'cloud', source_cloud_provider: from.provider, target_type: 'cloud', cloud_provider: to.provider, transport: 'cloud' });
-export const scanJob = (id: string, from: Connection) => post<{ files?: number }>(`/jobs/${id}/cloud/scan`, { source_connection_id: from._id });
+// Google Drive and OneDrive report a checksum for every file. The others do not, so the server reads each file once to make one.
+export const needsHashing = (p: Connection['provider']) => p !== 'google_drive' && p !== 'onedrive';
+export const scanJob = (id: string, from: Connection, exportGoogle = false) =>
+  post<{ files?: number }>(`/jobs/${id}/cloud/scan`, { source_connection_id: from._id, hash_missing: needsHashing(from.provider), export_google_native: exportGoogle });
 export const analyzeJob = (id: string, skip_idle_days: number | null) => post<Plan>(`/jobs/${id}/analyze`, skip_idle_days ? { skip_idle_days } : {});
 export const previewLayout = (id: string, layout: Layout) => post<LayoutPreview>(`/jobs/${id}/organize`, { layout, preview: true });
 export const saveLayout = (id: string, layout: Layout) => post<LayoutPreview>(`/jobs/${id}/organize`, { layout, preview: false });
 export const approveJob = (id: string) => post<{ status: string }>(`/jobs/${id}/approve`);
 export const startJob = (id: string) => post<{ status: string }>(`/jobs/${id}/start`);
-export const relayJob = (id: string, from: Connection, to: Connection) =>
-  post<RelayResult>(`/jobs/${id}/cloud/relay`, { source_connection_id: from._id, target_connection_id: to._id, confirm_server_relay: true, max_files: 200 });
+export const relayJob = (id: string, from: Connection, to: Connection, exportGoogle = false) =>
+  post<RelayResult>(`/jobs/${id}/cloud/relay`, { source_connection_id: from._id, target_connection_id: to._id, confirm_server_relay: true, max_files: 200, export_google_native: exportGoogle });
 export const jobProgress = (id: string) => api<Progress>(`/jobs/${id}/progress`);
 export const finishJob = (id: string) => post<{ status: string; failed_files: number; recommendations: string[] }>(`/jobs/${id}/finish`);
 export const readReport = (id: string) => api<Report>(`/jobs/${id}/report`);

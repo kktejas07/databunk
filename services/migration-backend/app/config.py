@@ -25,6 +25,13 @@ class Settings:
     google_client_secret = os.getenv("GOOGLE_CLIENT_SECRET", "")
     microsoft_client_id = os.getenv("MICROSOFT_CLIENT_ID", "")
     microsoft_client_secret = os.getenv("MICROSOFT_CLIENT_SECRET", "")
+    dropbox_client_id = os.getenv("DROPBOX_CLIENT_ID", "")
+    dropbox_client_secret = os.getenv("DROPBOX_CLIENT_SECRET", "")
+    # AWS: the account this server runs in (customers trust it in their role) and the region used to call STS.
+    aws_account_id = os.getenv("AWS_ACCOUNT_ID", "")
+    aws_region = os.getenv("AWS_REGION", "us-east-1")
+    # Servers (SFTP/WebDAV): by default addresses on private networks are refused, so a person cannot aim this server at its own network.
+    allow_private_hosts = os.getenv("ALLOW_PRIVATE_HOSTS", "").lower() in ("1", "true", "yes")
     oauth_redirect_base = os.getenv("OAUTH_REDIRECT_BASE", "").rstrip("/")   # e.g. https://databunk-api.studentalumni.ai
     app_return_url = os.getenv("APP_RETURN_URL", "")                         # where to send the person after Google or Microsoft
     cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]            # web app origins, e.g. https://app.studentalumni.ai

@@ -1,7 +1,10 @@
 """Google Drive connector (Drive API v3). UNVERIFIED against the real API: tested only against a simulated server.
 
 Needs an OAuth access token with scope https://www.googleapis.com/auth/drive (read the source, write the target).
-Google-native files (Docs, Sheets) have no size or hash and cannot be downloaded as-is: they are skipped.
+Google-native files (Docs, Sheets, Slides) have no size or hash and cannot be downloaded as-is: they are skipped, unless
+`export_native` is switched on (opt-in, UNVERIFIED), which converts them to .docx / .xlsx / .pptx (Google caps an export at 10 MB).
+An exported copy is a conversion, not the original, and Google may produce slightly different bytes on each export; the copier's
+size and checksum checks then fail that file loudly instead of passing it.
 Items with duplicate names in one folder collapse to one path in a manifest, so only the first is listed.
 """
 import httpx
@@ -12,6 +15,11 @@ from .base import check, client
 API = "https://www.googleapis.com/drive/v3"
 UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 FOLDER = "application/vnd.google-apps.folder"
+EXPORTS = {
+    "application/vnd.google-apps.document": (".docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+    "application/vnd.google-apps.spreadsheet": (".xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    "application/vnd.google-apps.presentation": (".pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation"),
+}
 CHUNK_UNIT = 256 * 1024          # Drive wants non-final upload pieces in multiples of 256 KiB
 
 
@@ -30,6 +38,9 @@ class GoogleDrive:
         self._sessions: dict[str, dict] = {}
         self.skipped_native = 0
         self.skipped_duplicate = 0
+        self.export_native = False
+        self._native: dict[str, tuple[str, str]] = {}      # exported path -> (file id, export mime type)
+        self._cache: tuple[str, bytes] | None = None       # the one export held in memory, so chunked reads do not re-export
 
     async def _get(self, url, **kw):
         return check(await self._c.get(url, headers=self._h, **kw))
@@ -56,7 +67,22 @@ class GoogleDrive:
                         self._ids[path] = f["id"]
                         stack.append((path + "/", f["id"]))
                     elif "size" not in f:
-                        self.skipped_native += 1
+                        ext = EXPORTS.get(f["mimeType"])
+                        if not (self.export_native and ext):
+                            self.skipped_native += 1
+                            continue
+                        epath = path + ext[0]
+                        if epath in seen:
+                            self.skipped_duplicate += 1
+                            continue
+                        seen.add(epath)
+                        self._native[epath] = (f["id"], ext[1])
+                        try:
+                            blob = await self._export(epath)
+                        except ProviderError:
+                            self.skipped_native += 1       # too large to export, or no permission
+                            continue
+                        yield RemoteFile(epath, len(blob), None, f.get("modifiedTime"), ext[1], f.get("viewedByMeTime"))
                     else:
                         self._ids[path] = f["id"]
                         yield RemoteFile(path, int(f["size"]), f.get("sha256Checksum"), f.get("modifiedTime"), f["mimeType"], f.get("viewedByMeTime"))
@@ -76,7 +102,31 @@ class GoogleDrive:
         self._ids[path] = data["files"][0]["id"]
         return self._ids[path]
 
+    async def _export(self, path: str) -> bytes:
+        if self._cache and self._cache[0] == path:
+            return self._cache[1]
+        if path not in self._native:                  # a fresh instance (the copy run) that has not listed yet
+            stem, ext = path.rsplit(".", 1) if "." in path else (path, "")
+            for mime, (e, emime) in EXPORTS.items():
+                if "." + ext == e:
+                    parent_path, _, name = stem.rpartition("/")
+                    parent = await self._resolve(parent_path) if parent_path else "root"
+                    data = (await self._get(f"{API}/files", params={
+                        "q": f"'{parent}' in parents and name='{_q(name)}' and mimeType='{mime}' and trashed=false",
+                        "fields": "files(id)", "pageSize": 1})).json()
+                    if data.get("files"):
+                        self._native[path] = (data["files"][0]["id"], emime)
+                        break
+            if path not in self._native:
+                raise ProviderError("source file no longer exists")
+        fid, mime = self._native[path]
+        data = check(await self._c.get(f"{API}/files/{fid}/export", params={"mimeType": mime}, headers=self._h)).content
+        self._cache = (path, data)
+        return data
+
     async def read(self, path: str, offset: int, length: int) -> bytes:
+        if self.export_native and (path in self._native or any(path.endswith(e[0]) for e in EXPORTS.values())) and path not in self._ids:
+            return (await self._export(path))[offset:offset + length]
         fid = await self._resolve(path)
         r = await self._c.get(f"{API}/files/{fid}", params={"alt": "media"},
                               headers={**self._h, "Range": f"bytes={offset}-{offset + length - 1}"})

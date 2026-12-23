@@ -37,6 +37,17 @@ PROVIDERS = {
         "id": lambda: settings.microsoft_client_id, "secret": lambda: settings.microsoft_client_secret,
         "path": "microsoft",
     },
+    "dropbox": {
+        "label": "Dropbox",
+        "auth_url": "https://www.dropbox.com/oauth2/authorize",
+        "token_url": "https://api.dropboxapi.com/oauth2/token",
+        "revoke_url": None,                      # Dropbox revokes with the access token in a header; see revoke()
+        "scopes": {"read": ["files.metadata.read", "files.content.read", "account_info.read"],
+                   "full": ["files.metadata.read", "files.content.read", "files.content.write", "account_info.read"]},
+        "extra": {"token_access_type": "offline"},
+        "id": lambda: settings.dropbox_client_id, "secret": lambda: settings.dropbox_client_secret,
+        "path": "dropbox",
+    },
 }
 STATE_MINUTES = 10
 
@@ -105,12 +116,14 @@ async def _token_call(provider: str, data: dict) -> dict:
 
 async def _who(provider: str, access_token: str) -> str | None:
     """Account email, for display only. Best effort."""
-    url = ("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)" if provider == "google_drive"
-           else "https://graph.microsoft.com/v1.0/me?$select=userPrincipalName")
+    h = {"Authorization": f"Bearer {access_token}"}
     try:
         async with http_client() as c:
-            r = await c.get(url, headers={"Authorization": f"Bearer {access_token}"})
-        j = r.json()
+            if provider == "dropbox":
+                return (await c.post("https://api.dropboxapi.com/2/users/get_current_account", headers=h)).json().get("email")
+            url = ("https://www.googleapis.com/drive/v3/about?fields=user(emailAddress)" if provider == "google_drive"
+                   else "https://graph.microsoft.com/v1.0/me?$select=userPrincipalName")
+            j = (await c.get(url, headers=h)).json()
         return (j.get("user") or {}).get("emailAddress") or j.get("userPrincipalName")
     except Exception:
         return None
@@ -146,7 +159,17 @@ async def access_token(db, conn: dict) -> str:
 
 
 async def revoke(conn: dict) -> None:
+    if conn.get("kind", "oauth") != "oauth":
+        return
     cfg = PROVIDERS[conn["provider"]]
+    if conn["provider"] == "dropbox":
+        try:
+            tok = await _token_call("dropbox", {"grant_type": "refresh_token", "refresh_token": unseal(conn["refresh_token"])})
+            async with http_client() as c:
+                await c.post("https://api.dropboxapi.com/2/auth/token/revoke", headers={"Authorization": f"Bearer {tok['access_token']}"})
+        except Exception:
+            pass
+        return
     if cfg["revoke_url"]:
         try:
             async with http_client() as c:

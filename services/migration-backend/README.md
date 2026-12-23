@@ -37,6 +37,21 @@ They have not yet been run against a real MongoDB.
 7. `POST /finish` builds the report: `GET /report` (JSON) or `GET /report.html`.
 8. `POST /wipe/authorize`, then `POST /wipe/certificate` after the device reports the erase.
 
+## Connecting clouds and servers
+
+`GET /api/providers` says what the Connect screen can offer and whether this server is set up for it.
+
+| Service | How the person connects | Server needs | Notes |
+|---|---|---|---|
+| Google Drive, OneDrive, Dropbox | Sign in on the provider's page, allow or deny | `*_CLIENT_ID` / `*_CLIENT_SECRET` | Refresh token stored sealed. Dropbox reports no SHA-256, so scans use `hash_missing` (each file is read once). |
+| Amazon S3 | `POST /connections/s3/start` returns a CloudFormation template for a role in the customer's own account, limited to one bucket and trusting only this server's account with a per-connection external ID. The customer sends the RoleArn to `.../verify`. | `AWS_ACCOUNT_ID`, plus AWS credentials for this server's own identity (instance role or env) so it can call STS | No keys are shared. Temporary credentials (1 hour) are fetched for each run and never stored. |
+| SFTP, WebDAV | `POST /connections/server` with address and login | nothing | Login is checked first, then stored sealed. SFTP pins the server key on first use. Private/loopback addresses are refused unless `ALLOW_PRIVATE_HOSTS=1`. WebDAV needs https and buffers each upload in a temporary file. |
+| iCloud Drive | not possible from a server | | Apple has no sign-in for third parties. Planned: the phone/Mac app reads it on the device. |
+
+Google Docs, Sheets and Slides can be converted to Word, Excel and PowerPoint during a move (`export_google_native` on scan and relay, off by default, experimental).
+
+None of the Dropbox, S3, SFTP, WebDAV or export code has been run against the real services, only against simulated ones (moto for S3, an in-process SSH server for SFTP, mock servers for the others).
+
 ## Roles
 
 owner, admin, operator, user: run migrations. auditor: read-only, can read the audit log.
