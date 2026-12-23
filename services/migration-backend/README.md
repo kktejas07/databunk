@@ -52,6 +52,15 @@ Google Docs, Sheets and Slides can be converted to Word, Excel and PowerPoint du
 
 None of the Dropbox, S3, SFTP, WebDAV or export code has been run against the real services, only against simulated ones (moto for S3, an in-process SSH server for SFTP, mock servers for the others).
 
+## Copy on the server (background)
+
+`POST /api/jobs/{id}/cloud/relay/background` starts the copy on the server, so it carries on when the app is closed. `GET` same path shows
+status (`running`, `paused_quota`, `cancelling`, `cancelled`, `interrupted`, `failed`, `done`, with verified / failed / remaining counts) and `DELETE` stops it after the
+current file. It needs saved connections (not one-off tokens), because access tokens last about an hour and each batch fetches fresh ones.
+A provider quota pauses the run and it resumes by itself (waits are capped at one hour per pause). When everything is copied the job is finished and the
+report is made. If the server restarts, unfinished runs are marked `interrupted` and the person taps Continue; verified files are not copied again.
+One server process only, like the audit chain. The older batch endpoint (`/cloud/relay`) still works for scripts.
+
 ## Roles
 
 owner, admin, operator, user: run migrations. auditor: read-only, can read the audit log.

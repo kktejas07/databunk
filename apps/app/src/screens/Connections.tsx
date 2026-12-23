@@ -10,7 +10,7 @@ import { Body, Button, Card, Chip, ErrorText, Field, H1, Row } from '../ui';
 
 type Access = Connection['access'];
 
-export function ConnectionsScreen({ onCheck, onSignOut }: { onCheck: (c: Connection) => void; onSignOut: () => void }) {
+export function ConnectionsScreen({ onCheck, onSignOut, onTeam }: { onCheck: (c: Connection) => void; onSignOut: () => void; onTeam: () => void }) {
   const [items, setItems] = useState<Connection[] | null>(null);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -89,6 +89,7 @@ export function ConnectionsScreen({ onCheck, onSignOut }: { onCheck: (c: Connect
         {picked?.available && picked.kind === 'password' && <ServerForm provider={picked.id as 'sftp' | 'webdav'} access={access} onDone={() => { setPicked(null); void load(); }} onError={setError} />}
         <Button kind="secondary" label="Refresh" onPress={load} />
       </Card>
+      <Button kind="secondary" label="Team and roles" onPress={onTeam} />
       <Button kind="secondary" label="Sign out" onPress={onSignOut} />
     </View>
   );

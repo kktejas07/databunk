@@ -144,3 +144,20 @@ export const relayJob = (id: string, from: Connection, to: Connection, exportGoo
 export const jobProgress = (id: string) => api<Progress>(`/jobs/${id}/progress`);
 export const finishJob = (id: string) => post<{ status: string; failed_files: number; recommendations: string[] }>(`/jobs/${id}/finish`);
 export const readReport = (id: string) => api<Report>(`/jobs/${id}/report`);
+
+// ---- Team ----
+export type Role = 'owner' | 'admin' | 'operator' | 'auditor' | 'user';
+export type Member = { id: string; email: string; name: string | null; role: Role; created_at: string | null; sign_in: string[] };
+export const listTeam = () => api<Member[]>('/org/users');
+export const changeRole = (id: string, role: Exclude<Role, 'owner'>) => api<Member>(`/org/users/${id}/role`, { method: 'PATCH', body: JSON.stringify({ role }) });
+export const removeMember = (id: string) => api<{ removed: boolean }>(`/org/users/${id}`, { method: 'DELETE' });
+export const addMember = (b: { email: string; name: string; role: Exclude<Role, 'owner'>; password?: string }) =>
+  api<Member>('/org/users', { method: 'POST', body: JSON.stringify(b) });
+
+// ---- Copy on the server (keeps going after the app is closed) ----
+export type BgRun = { status: 'none' | 'running' | 'paused_quota' | 'cancelling' | 'cancelled' | 'interrupted' | 'failed' | 'done';
+  verified?: number; failed?: number; remaining?: number | null; resume_at?: string | null; error?: string | null };
+export const startBackground = (id: string, from: Connection, to: Connection, exportGoogle = false) =>
+  post<BgRun>(`/jobs/${id}/cloud/relay/background`, { source_connection_id: from._id, target_connection_id: to._id, confirm_server_relay: true, export_google_native: exportGoogle });
+export const backgroundStatus = (id: string) => api<BgRun>(`/jobs/${id}/cloud/relay/background`);
+export const cancelBackground = (id: string) => api<{ cancelling: boolean }>(`/jobs/${id}/cloud/relay/background`, { method: 'DELETE' });

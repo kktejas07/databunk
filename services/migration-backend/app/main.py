@@ -12,6 +12,8 @@ from .routers import agentcard, assistant, auditing, a2a, auth, cloud, connectio
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await db.connect()
+    from . import background
+    await background.mark_interrupted(db.get_db())
     yield
 
 

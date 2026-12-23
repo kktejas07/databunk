@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import {
-  Connection, Layout, Plan, Progress, Report, analyzeJob, approveJob, createMoveJob, finishJob, jobProgress, listConnections,
-  needsHashing, previewLayout, readReport, relayJob, saveLayout, scanJob, startJob,
+  BgRun, Connection, Layout, Plan, Progress, Report, analyzeJob, approveJob, backgroundStatus, cancelBackground, createMoveJob, jobProgress, listConnections,
+  needsHashing, previewLayout, readReport, saveLayout, scanJob, startBackground, startJob,
 } from '../api';
 import { bytes, count, providerName } from '../format';
 import { colors } from '../theme';
 import { Bar, Body, Button, Card, Chip, ErrorText, H1, Row } from '../ui';
+
+const stoppedWord = (b: BgRun | null) => (b?.status === 'cancelled' ? 'Stopped' : b?.status === 'failed' ? 'The copy stopped' : b?.status === 'interrupted' ? 'The copy was interrupted' : null);
 
 const LAYOUTS: { id: Layout; label: string; hint: string }[] = [
   { id: 'keep', label: 'Keep my folders', hint: 'Same folders as the source.' },
@@ -28,7 +30,7 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
   const [plan, setPlan] = useState<Plan | null>(null);
   const [clashes, setClashes] = useState(0);
   const [progress, setProgress] = useState<Progress | null>(null);
-  const [pausedFor, setPausedFor] = useState<number | null>(null);
+  const [bg, setBg] = useState<BgRun | null>(null);
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -59,29 +61,46 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
 
   async function move() {
     if (!jobId || !target) return;
-    setError(null); setBusy(true); setStage('moving'); setPausedFor(null);
+    setError(null); setBusy(true); setStage('moving'); setBg(null);
     try {
       await approveJob(jobId);
       await startJob(jobId);
-      await copyLoop();
+      await startCopy();
     } catch (e) { setError(msg(e)); }
-    finally { setBusy(false); stopPolling(); }
+    finally { setBusy(false); }
   }
 
-  /** Runs the copy in batches of 200 files, so no single request runs for long, while progress updates every 2 seconds. */
-  async function copyLoop() {
+  /** The server does the copying, so it carries on if this app is closed. We only start it and watch. */
+  async function startCopy() {
     if (!jobId || !target) return;
+    await startBackground(jobId, source, target, exportGoogle);
+    watchInBackground();
+  }
+
+  /** Watching does not hold the buttons busy, so Stop stays available for the whole copy. */
+  function watchInBackground() { watch().catch((e) => setError(msg(e))); }
+
+  /** Polls every 2 seconds until the server says the copy is finished, stopped or failed. */
+  function watch() {
+    if (!jobId) return Promise.resolve();
     stopPolling();
-    polling.current = setInterval(() => { jobProgress(jobId).then(setProgress).catch(() => {}); }, 2000);
-    for (;;) {
-      const r = await relayJob(jobId, source, target, exportGoogle);
-      setProgress(await jobProgress(jobId));
-      if (r.paused_for_quota) { setPausedFor(r.retry_after_seconds); return; }
-      if (r.remaining === 0) break;
-    }
-    await finishJob(jobId);
-    setReport(await readReport(jobId));
-    setStage('done');
+    return new Promise<void>((resolve, reject) => {
+      const tick = async () => {
+        try {
+          const [s, p] = await Promise.all([backgroundStatus(jobId), jobProgress(jobId)]);
+          setBg(s); setProgress(p);
+          if (s.status === 'done') { stopPolling(); setReport(await readReport(jobId)); setStage('done'); resolve(); }
+          else if (s.status !== 'running' && s.status !== 'paused_quota' && s.status !== 'cancelling') { stopPolling(); resolve(); }
+        } catch (e) { stopPolling(); reject(e); }
+      };
+      polling.current = setInterval(() => { void tick(); }, 2000);
+      void tick();
+    });
+  }
+
+  async function run(fn: () => Promise<void>) {
+    setError(null); setBusy(true);
+    try { await fn(); } catch (e) { setError(msg(e)); } finally { setBusy(false); }
   }
 
   const transfer = plan?.summary.transfer ?? { files: 0, bytes: 0 };
@@ -155,16 +174,22 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
 
       {stage === 'moving' && (
         <Card>
-          <Body style={{ fontWeight: '700' }}>{pausedFor !== null ? 'Paused by the provider’s limits' : 'Moving your files'}</Body>
+          <Body style={{ fontWeight: '700' }}>{bg?.status === 'paused_quota' ? 'Paused by the provider’s limits' : bg?.status === 'cancelling' ? 'Stopping…' : stoppedWord(bg) ?? 'Moving your files'}</Body>
           <Bar label="Verified" detail={`${count(progress?.verified.files ?? 0)} files · ${bytes(progress?.verified.bytes ?? 0)}`} pct={progress?.percent ?? 0} />
           <Body muted>{count(progress?.pending.files ?? 0)} left · {count(progress?.failed.files ?? 0)} failed</Body>
-          {pausedFor !== null && (
+          {(bg?.status === 'running' || bg?.status === 'paused_quota') && (
             <>
-              <Body muted>The cloud provider asked us to slow down. Wait about {Math.max(1, Math.round(pausedFor / 60))} minutes, then continue. Nothing is lost.</Body>
-              <Button label="Continue" onPress={async () => { setBusy(true); setPausedFor(null); try { await copyLoop(); } catch (e) { setError(msg(e)); } finally { setBusy(false); stopPolling(); } }} busy={busy} />
+              <Body muted>{bg.status === 'paused_quota' ? 'The cloud provider asked us to slow down. The copy resumes by itself. ' : ''}The copy runs on the Databunk server, so you can close this app. Come back to check it, or stop it here.</Body>
+              <Button kind="secondary" label="Stop copying" onPress={() => run(async () => { await cancelBackground(jobId!); })} busy={busy} />
             </>
           )}
-          {pausedFor === null && !busy && <Button label="Resume" onPress={async () => { setBusy(true); try { await copyLoop(); } catch (e) { setError(msg(e)); } finally { setBusy(false); stopPolling(); } }} />}
+          {bg && ['failed', 'cancelled', 'interrupted'].includes(bg.status) && (
+            <>
+              {bg.error && <Body style={{ color: colors.danger }}>{bg.error}</Body>}
+              <Body muted>{bg.status === 'interrupted' ? 'The server restarted. ' : ''}Files already verified stay verified. Continuing only copies what is left.</Body>
+              <Button label="Continue" onPress={() => run(startCopy)} busy={busy} />
+            </>
+          )}
         </Card>
       )}
 
