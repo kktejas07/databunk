@@ -208,3 +208,44 @@ async def background_cancel(job_id: str, user: dict = Depends(can_admin)):
         raise HTTPException(409, "No background copy is running for this job")
     await audit.record(db, user["org_id"], user["_id"], "cloud_background_cancelled", job_id)
     return {"cancelling": True}
+
+
+@router.post("/jobs/{job_id}/cloud/relay/background/continue")
+async def background_continue(job_id: str, user: dict = Depends(can_admin)):
+    """Continues a stopped, failed or interrupted copy with the same accounts it was started with."""
+    db = get_db()
+    job = await get_job(db, user, job_id)
+    _need(job, "transferring")
+    run = await db.bg_runs.find_one({"_id": job_id, "org_id": user["org_id"]})
+    if not run:
+        raise HTTPException(404, "This job has no server copy to continue")
+    if run["status"] in background.ACTIVE or background.is_active(job_id):
+        raise HTTPException(409, "The copy is already running")
+    conns = []
+    for key, provider, write in (("source_connection_id", job["source_cloud_provider"], False), ("target_connection_id", job["cloud_provider"], True)):
+        await _token(user, provider, None, run[key], write=write)      # the accounts may have been removed or downgraded since
+        conns.append(await db.cloud_connections.find_one({"_id": run[key], "org_id": user["org_id"]}))
+    new = await background.start(job, user, conns[0], conns[1], run.get("export_google_native", False))
+    await audit.record(db, job["org_id"], user["_id"], "cloud_background_started", job_id, {"source": conns[0]["provider"], "target": conns[1]["provider"], "continued": True})
+    return _run_public(new)
+
+
+@router.get("/moves")
+async def moves(user: dict = Depends(can_admin)):
+    """Every copy this workspace has started, newest first, with how far each has got."""
+    db = get_db()
+    out = []
+    async for job in db.jobs.find({"org_id": user["org_id"], "target_type": "cloud"}).sort("created_at", -1).limit(50):
+        buckets = {"pending": [0, 0], "verified": [0, 0], "failed": [0, 0]}
+        async for f in db.files.find({"job_id": job["_id"], "decision": "transfer"}, {"size": 1, "state": 1}):
+            buckets[f["state"]][0] += 1
+            buckets[f["state"]][1] += f["size"]
+        total = sum(b[1] for b in buckets.values())
+        run = await db.bg_runs.find_one({"_id": job["_id"]})
+        out.append({"id": job["_id"], "created_at": job.get("created_at"), "status": job["status"],
+                    "from": job.get("source_cloud_provider") or ("this_device" if job.get("source_type") == "local" else "device"),
+                    "to": job.get("cloud_provider"), "from_device": job.get("source_type") == "local",
+                    "files": {k: v[0] for k, v in buckets.items()}, "bytes": {k: v[1] for k, v in buckets.items()},
+                    "percent": round(100 * buckets["verified"][1] / total, 1) if total else 0.0,
+                    "copy": _run_public(run) if run else None})
+    return out

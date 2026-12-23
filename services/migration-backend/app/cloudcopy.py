@@ -128,7 +128,8 @@ async def _copy_one(job: dict, f: dict, user: dict, src: CloudProvider, dst: Clo
 
 
 async def relay(job_id: str, user: dict, src: CloudProvider, dst: CloudProvider, max_files: int = 1000,
-                sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> dict:
+                sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                should_stop: Callable[[], Awaitable[bool]] | None = None) -> dict:
     """Copies pending files. Stops cleanly when a provider quota is hit; run it again later to continue."""
     db = J.get_db()
     job = await J.get_job(db, user, job_id)
@@ -140,6 +141,8 @@ async def relay(job_id: str, user: dict, src: CloudProvider, dst: CloudProvider,
     done = failed = 0
     paused = None
     async for f in db.files.find({"job_id": job_id, "decision": "transfer", "state": "pending"}).sort("size", 1).limit(max_files):
+        if should_stop and await should_stop():      # checked between files, so "stop" takes effect after the current one
+            break
         # A re-run starts a file again from the beginning: upload sessions do not survive a restart.
         await db.files.update_one({"_id": f["_id"]}, {"$set": {"acked": []}})
         f["acked"] = []

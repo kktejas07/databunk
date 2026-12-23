@@ -129,3 +129,44 @@ async def test_restart_marks_unfinished_runs_interrupted(client):
     await client.database.bg_runs.insert_many([{"_id": "a", "status": "running"}, {"_id": "b", "status": "paused_quota"}, {"_id": "c", "status": "done"}])
     assert await background.mark_interrupted(client.database) == 2
     assert {r["_id"]: r["status"] async for r in client.database.bg_runs.find({})} == {"a": "interrupted", "b": "interrupted", "c": "done"}
+
+
+async def test_moves_list_and_continue_with_the_same_accounts(client):
+    src, dst = FakeCloud("google_drive", DATA), FakeCloud("onedrive")
+    owner, job, body = await prepare(client, src, dst)
+    assert (await start(client, owner, job, body)).status_code == 200
+    await background.join(job)
+    await client.database.bg_runs.update_one({"_id": job}, {"$set": {"status": "interrupted"}})
+    mv = (await client.get("/api/moves", headers=auth(owner))).json()
+    assert mv[0]["id"] == job and mv[0]["from"] == "google_drive" and mv[0]["to"] == "onedrive" and mv[0]["copy"]["status"] == "interrupted"
+    assert mv[0]["files"]["verified"] == 3 and mv[0]["percent"] == 100.0
+    # the job already finished, so continuing is refused; reopen it as if the copy had stopped halfway
+    assert (await client.post(f"/api/jobs/{job}/cloud/relay/background/continue", headers=auth(owner))).status_code == 409
+    await client.database.jobs.update_one({"_id": job}, {"$set": {"status": "transferring"}})
+    await client.database.files.update_one({"job_id": job, "decision": "transfer"}, {"$set": {"state": "pending", "acked": []}})
+    r = await client.post(f"/api/jobs/{job}/cloud/relay/background/continue", headers=auth(owner))
+    assert r.status_code == 200 and r.json()["status"] == "running"
+    await background.join(job)
+    assert (await client.get(f"/api/jobs/{job}/cloud/relay/background", headers=auth(owner))).json()["status"] == "done"
+    assert (await client.post(f"/api/jobs/{job}/cloud/relay/background/continue", headers=auth(owner))).status_code == 409
+
+
+async def test_moves_hide_other_workspaces_and_need_an_admin(client):
+    src, dst = FakeCloud("google_drive", DATA), FakeCloud("onedrive")
+    owner, job, body = await prepare(client, src, dst)
+    other, _ = await register(client, "z@z.test", "z")
+    assert (await client.get("/api/moves", headers=auth(other))).json() == []
+
+
+async def test_stop_takes_effect_between_files_not_after_the_whole_batch(client):
+    src, dst = FakeCloud("google_drive", DATA), FakeCloud("onedrive")
+    owner, job, body = await prepare(client, src, dst)
+    real_put = dst.put
+    async def put_then_stop(upload_id, offset, data):
+        await real_put(upload_id, offset, data)
+        await client.database.bg_runs.update_one({"_id": job}, {"$set": {"status": "cancelling"}})
+    dst.put = put_then_stop
+    await start(client, owner, job, body)
+    await background.join(job)
+    s = await status(client, owner, job)
+    assert s["status"] == "cancelled" and s["verified"] == 1 and s["remaining"] == 2

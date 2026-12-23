@@ -1,0 +1,84 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { View } from 'react-native';
+import { MoveRow, Report, cancelBackground, continueBackground, listMoves, readReport } from '../api';
+import { bytes, count, providerName } from '../format';
+import { colors } from '../theme';
+import { Bar, Body, Button, Card, ErrorText, H1, Row } from '../ui';
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
+const label = (p: string | null) => (p === 'this_device' ? 'This device' : p === 'device' ? 'A paired device' : p ? providerName(p as never) : '');
+
+function stateOf(m: MoveRow): { text: string; live: boolean; stopped: boolean } {
+  const c = m.copy?.status;
+  if (m.status === 'completed') return { text: 'Finished', live: false, stopped: false };
+  if (m.status === 'completed_with_errors') return { text: 'Finished, some files failed', live: false, stopped: false };
+  if (c === 'running') return { text: 'Copying on the server', live: true, stopped: false };
+  if (c === 'paused_quota') return { text: 'Paused by the provider’s limits. It resumes by itself', live: true, stopped: false };
+  if (c === 'cancelling') return { text: 'Stopping…', live: true, stopped: false };
+  if (c === 'cancelled') return { text: 'Stopped', live: false, stopped: true };
+  if (c === 'interrupted') return { text: 'Interrupted by a server restart', live: false, stopped: true };
+  if (c === 'failed') return { text: 'Stopped with an error', live: false, stopped: true };
+  if (m.status === 'transferring') return { text: m.from_device ? 'Upload paused. Open Upload from this device to pick the files again' : 'Waiting to copy', live: false, stopped: false };
+  return { text: 'Plan not approved. Nothing was moved', live: false, stopped: false };
+}
+
+export function MovesScreen({ onBack }: { onBack: () => void }) {
+  const [rows, setRows] = useState<MoveRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [report, setReport] = useState<{ id: string; r: Report } | null>(null);
+  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  const load = useCallback(async () => {
+    try { setRows(await listMoves()); setError(null); } catch (e) { setError(msg(e)); }
+  }, []);
+  useEffect(() => { void load(); return () => { if (timer.current) clearInterval(timer.current); }; }, [load]);
+  // While anything is copying, look again every few seconds.
+  const anyLive = rows?.some((m) => stateOf(m).live) ?? false;
+  useEffect(() => {
+    if (timer.current) clearInterval(timer.current);
+    timer.current = anyLive ? setInterval(() => { void load(); }, 3000) : null;
+    return () => { if (timer.current) clearInterval(timer.current); };
+  }, [anyLive, load]);
+
+  async function act(id: string, fn: () => Promise<unknown>) {
+    setBusy(id); setError(null);
+    try { await fn(); await load(); } catch (e) { setError(msg(e)); } finally { setBusy(null); }
+  }
+
+  return (
+    <View style={{ gap: 16 }}>
+      <Button kind="secondary" label="Back" onPress={onBack} />
+      <H1>Your moves</H1>
+      <Body muted>Copies that run on the server carry on when the app is closed. Come back here to check them, stop them or continue them.</Body>
+      <ErrorText message={error} />
+      {rows?.length === 0 && <Body muted>No moves yet.</Body>}
+      {rows?.map((m) => {
+        const s = stateOf(m);
+        const done = m.status === 'completed' || m.status === 'completed_with_errors';
+        return (
+          <Card key={m.id}>
+            <Body style={{ fontWeight: '700' }}>{label(m.from)} to {label(m.to)}</Body>
+            <Body muted style={{ fontSize: 13 }}>{m.created_at ? new Date(m.created_at).toLocaleString() : ''}</Body>
+            <Bar label={s.text} detail={`${count(m.files.verified)} of ${count(m.files.verified + m.files.pending + m.files.failed)} files · ${bytes(m.bytes.verified)}`} pct={m.percent} color={m.files.failed ? colors.danger : colors.primary} />
+            {m.files.failed > 0 && <Body style={{ color: colors.danger }}>{count(m.files.failed)} files failed</Body>}
+            {m.copy?.error && <Body style={{ color: colors.danger }}>{m.copy.error}</Body>}
+            {s.live && m.copy?.status !== 'cancelling' && <Button kind="secondary" label="Stop copying" onPress={() => act(m.id, () => cancelBackground(m.id))} busy={busy === m.id} />}
+            {s.stopped && <Button label="Continue" onPress={() => act(m.id, () => continueBackground(m.id))} busy={busy === m.id} />}
+            {done && <Button kind="secondary" label="Show the report" onPress={() => act(m.id, async () => setReport({ id: m.id, r: await readReport(m.id) }))} busy={busy === m.id} />}
+            {report?.id === m.id && (
+              <>
+                <Row left={<Body muted>Verified</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.r.totals.verified?.files ?? 0)} · {bytes(report.r.totals.verified?.bytes ?? 0)}</Body>} />
+                <Row left={<Body muted>Skipped</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.r.totals.skip?.files ?? 0)}</Body>} />
+                <Row left={<Body muted>Failed</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.r.totals.failed?.files ?? 0)}</Body>} />
+                <Row left={<Body muted>Audit log chain</Body>} right={<Body style={{ fontWeight: '700' }}>{report.r.audit.ok ? 'Intact' : 'Check needed'}</Body>} />
+                {report.r.failed_files.slice(0, 5).map((f) => <Body key={f.path} muted style={{ fontSize: 13 }}>{f.path}: {f.reason}</Body>)}
+              </>
+            )}
+          </Card>
+        );
+      })}
+      <Button kind="secondary" label="Refresh" onPress={load} />
+    </View>
+  );
+}
