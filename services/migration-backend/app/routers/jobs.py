@@ -21,7 +21,7 @@ SPACE_MARGIN = 1.10
 
 
 class JobIn(BaseModel):
-    source_type: Literal["device", "cloud"] = "device"
+    source_type: Literal["device", "cloud", "local"] = "device"
     source_device_id: str | None = None
     source_cloud_provider: Literal[CLOUDS] | None = None
     target_type: Literal["device", "cloud"]
@@ -118,7 +118,10 @@ async def _transfer_bytes(db, job_id: str) -> int:
 @router.post("/jobs", status_code=201)
 async def create_job(body: JobIn, user: dict = Depends(can_operate)):
     db = get_db()
-    if body.source_type == "device":
+    if body.source_type == "local":
+        if body.target_type != "cloud":
+            raise HTTPException(400, "Files from this device can only go to a cloud or server")
+    elif body.source_type == "device":
         if not body.source_device_id:
             raise HTTPException(400, "source_device_id is required for a device source")
         await get_device(db, user["org_id"], body.source_device_id)

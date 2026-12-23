@@ -161,3 +161,17 @@ export const startBackground = (id: string, from: Connection, to: Connection, ex
   post<BgRun>(`/jobs/${id}/cloud/relay/background`, { source_connection_id: from._id, target_connection_id: to._id, confirm_server_relay: true, export_google_native: exportGoogle });
 export const backgroundStatus = (id: string) => api<BgRun>(`/jobs/${id}/cloud/relay/background`);
 export const cancelBackground = (id: string) => api<{ cancelling: boolean }>(`/jobs/${id}/cloud/relay/background`, { method: 'DELETE' });
+
+// ---- Upload from this device ----
+export type ManifestFile = { path: string; size: number; sha256: string; mime: string | null; modified_at: string | null };
+export type ResumeFile = { file_id: string; path: string; size: number; chunk_count: number };
+export const CHUNK_SIZE = 8 * 1024 * 1024;
+export const createLocalJob = (to: Connection) =>
+  post<{ id: string }>('/jobs', { source_type: 'local', target_type: 'cloud', cloud_provider: to.provider, transport: 'cloud', chunk_size: CHUNK_SIZE });
+export const sendManifest = (id: string, files: ManifestFile[], final: boolean) => post<{ files: number }>(`/jobs/${id}/manifest`, { files, final });
+export const beginLocalUpload = (id: string, to: Connection) =>
+  post<{ ok: boolean }>(`/jobs/${id}/local/begin`, { target_connection_id: to._id, confirm_server_relay: true });
+export const filesToSend = (id: string) => api<{ remaining_files: number; files: ResumeFile[] }>(`/jobs/${id}/resume?limit=500`);
+export const sendChunk = (id: string, fileId: string, index: number, data: Uint8Array) =>
+  api<{ stored: number }>(`/jobs/${id}/local/files/${fileId}/chunks/${index}`, { method: 'PUT', body: data as unknown as BodyInit, headers: { 'Content-Type': 'application/octet-stream' } });
+export const finishLocalFile = (id: string, fileId: string) => post<{ state: 'verified' | 'retry' | 'failed' }>(`/jobs/${id}/local/files/${fileId}/finish`);
