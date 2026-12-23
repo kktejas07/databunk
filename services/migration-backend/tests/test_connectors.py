@@ -17,6 +17,7 @@ class DriveSim:
     def __init__(self):
         self.items = {"root": {"id": "root", "name": "", "mimeType": FOLDER, "parents": []}}
         self.blobs, self.sessions, self.n, self.ranges, self.quota = {}, {}, 0, [], False
+        self.exports, self.export_calls = {}, 0
 
     def add(self, name, parent="root", data=None, mime=None):
         self.n += 1
@@ -38,7 +39,8 @@ class DriveSim:
                 name = qs.split("name='")[1].split("'")[0].replace("\\'", "'")
                 kids = [k for k in kids if k["name"] == name]
             if "mimeType='" in qs:
-                kids = [k for k in kids if k["mimeType"] == FOLDER]
+                want = qs.split("mimeType='")[1].split("'")[0]
+                kids = [k for k in kids if k["mimeType"] == want]
             out = []
             for k in kids:
                 d = {"id": k["id"], "name": k["name"], "mimeType": k["mimeType"]}
@@ -46,6 +48,12 @@ class DriveSim:
                     d.update(size=str(len(self.blobs[k["id"]])), sha256Checksum=H(self.blobs[k["id"]]))
                 out.append(d)
             return httpx.Response(200, json={"files": out})
+        if u.path.endswith("/export"):
+            self.export_calls += 1
+            fid = u.path.split("/")[-2]
+            if fid not in self.exports:
+                return httpx.Response(403, json={"error": {"errors": [{"reason": "exportSizeLimitExceeded"}]}})
+            return httpx.Response(200, content=self.exports[fid])
         if u.path.startswith("/drive/v3/files/") and q.get("alt") == "media":
             data = self.blobs[u.path.rsplit("/", 1)[1]]
             a, b = req.headers["range"].split("=")[1].split("-")
@@ -78,6 +86,32 @@ class DriveSim:
 
 def drive(sim):
     return GoogleDrive("tok", transport=httpx.MockTransport(sim.handler))
+
+
+async def test_gdrive_native_files_are_exported_only_when_asked_and_chunk_reads_do_not_re_export():
+    sim = DriveSim()
+    docs = sim.add("docs")
+    doc = sim.add("Plan", docs, mime="application/vnd.google-apps.document")
+    sheet = sim.add("Budget", mime="application/vnd.google-apps.spreadsheet")
+    huge = sim.add("Huge", mime="application/vnd.google-apps.presentation")
+    sim.add("a.txt", data=b"hello")
+    sim.exports[doc], sim.exports[sheet] = b"DOCX" * 1000, b"XLSX-bytes"       # the presentation is "too large" (no export)
+    off = drive(sim)
+    assert {f.path async for f in off.list_files()} == {"a.txt"} and off.skipped_native == 3 and sim.export_calls == 0
+    on = drive(sim)
+    on.export_native = True
+    files = {f.path: f async for f in on.list_files()}
+    assert set(files) == {"a.txt", "docs/Plan.docx", "Budget.xlsx"} and on.skipped_native == 1
+    assert files["docs/Plan.docx"].size == 4000 and files["docs/Plan.docx"].sha256 is None and files["Budget.xlsx"].mime.endswith("spreadsheetml.sheet")
+    before = sim.export_calls
+    assert await on.read("docs/Plan.docx", 0, 3000) == (b"DOCX" * 1000)[:3000]
+    assert await on.read("docs/Plan.docx", 3000, 1000) == (b"DOCX" * 1000)[3000:]
+    assert sim.export_calls == before                                           # served from the one cached export
+    fresh = drive(sim)                                                          # the copy run: a new instance that never listed
+    fresh.export_native = True
+    assert await fresh.read("docs/Plan.docx", 0, 4) == b"DOCX" and await fresh.read("a.txt", 0, 5) == b"hello"
+    with pytest.raises(ProviderError):
+        await fresh.read("docs/Missing.docx", 0, 4)
 
 
 async def test_gdrive_list_read_and_upload_roundtrip():

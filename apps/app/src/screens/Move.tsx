@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import {
   Connection, Layout, Plan, Progress, Report, analyzeJob, approveJob, createMoveJob, finishJob, jobProgress, listConnections,
-  previewLayout, readReport, relayJob, saveLayout, scanJob, startJob,
+  needsHashing, previewLayout, readReport, relayJob, saveLayout, scanJob, startJob,
 } from '../api';
 import { bytes, count, providerName } from '../format';
 import { colors } from '../theme';
@@ -32,6 +32,7 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [exportGoogle, setExportGoogle] = useState(false);
   const polling = useRef<ReturnType<typeof setInterval> | null>(null);
   const stopPolling = () => { if (polling.current) clearInterval(polling.current); polling.current = null; };
   useEffect(() => stopPolling, []);
@@ -48,7 +49,7 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
     try {
       const { id } = await createMoveJob(source, target);
       setJobId(id);
-      await scanJob(id, source);
+      await scanJob(id, source, exportGoogle);
       const p = await analyzeJob(id, idle || null);
       const saved = await saveLayout(id, layout);   // the plan is not approved yet, so nothing moves
       setClashes(saved.renamed_to_avoid_clash);
@@ -73,7 +74,7 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
     stopPolling();
     polling.current = setInterval(() => { jobProgress(jobId).then(setProgress).catch(() => {}); }, 2000);
     for (;;) {
-      const r = await relayJob(jobId, source, target);
+      const r = await relayJob(jobId, source, target, exportGoogle);
       setProgress(await jobProgress(jobId));
       if (r.paused_for_quota) { setPausedFor(r.retry_after_seconds); return; }
       if (r.remaining === 0) break;
@@ -119,6 +120,14 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
             </View>
             <Body muted style={{ fontSize: 13 }}>Exact duplicates and junk files are skipped by the default policy. You review the plan before anything moves.</Body>
           </Card>
+          {source.provider === 'google_drive' && (
+            <Card>
+              <Body style={{ fontWeight: '700' }}>Google Docs, Sheets and Slides</Body>
+              <Chip label="Also convert them to Word, Excel and PowerPoint" on={exportGoogle} onPress={() => setExportGoogle(!exportGoogle)} />
+              <Body muted style={{ fontSize: 13 }}>Experimental. Google files are not real files, so they are skipped unless you turn this on. The converted copies are checked, and any that do not match are reported as failed. The originals stay untouched.</Body>
+            </Card>
+          )}
+          {needsHashing(source.provider) && <Body muted style={{ fontSize: 13 }}>{providerName(source.provider)} gives no file checksums, so each file is read once to make one before the plan. Large sources take longer to plan.</Body>}
           <Button label="Build the plan" onPress={prepare} disabled={!target} />
         </>
       )}

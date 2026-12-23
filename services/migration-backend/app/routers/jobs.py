@@ -16,7 +16,7 @@ from ..security import can_operate, current_user, new_id, now, public
 from .devices import get_device
 
 router = APIRouter(tags=["jobs"])
-CLOUDS = ("google_drive", "google_photos", "onedrive", "dropbox", "s3")
+CLOUDS = ("google_drive", "google_photos", "onedrive", "dropbox", "s3", "sftp", "webdav")
 SPACE_MARGIN = 1.10
 
 

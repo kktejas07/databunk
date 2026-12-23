@@ -6,4 +6,5 @@ export function bytes(n: number): string {
   return `${v >= 100 ? v.toFixed(0) : v.toFixed(1)} ${units[i]}`;
 }
 export const count = (n: number) => n.toLocaleString('en-US');
-export const providerName = (p: string) => (p === 'google_drive' ? 'Google Drive' : p === 'onedrive' ? 'OneDrive' : p);
+const NAMES: Record<string, string> = { google_drive: 'Google Drive', onedrive: 'OneDrive', dropbox: 'Dropbox', s3: 'Amazon S3', sftp: 'SFTP server', webdav: 'WebDAV' };
+export const providerName = (p: string) => NAMES[p] ?? p;

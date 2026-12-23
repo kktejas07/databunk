@@ -1,28 +1,34 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Linking, Platform, View } from 'react-native';
+import { Linking, Platform, Pressable, Text, View } from 'react-native';
 import * as WebBrowser from 'expo-web-browser';
-import { Connection, disconnect, listConnections, startConnect } from '../api';
+import {
+  Connection, ProviderInfo, connectServer, disconnect, listConnections, listProviders, s3Start, s3Verify, startConnect,
+} from '../api';
 import { providerName } from '../format';
 import { colors } from '../theme';
-import { Body, Button, Card, Chip, ErrorText, H1, Row } from '../ui';
+import { Body, Button, Card, Chip, ErrorText, Field, H1, Row } from '../ui';
+
+type Access = Connection['access'];
 
 export function ConnectionsScreen({ onCheck, onSignOut }: { onCheck: (c: Connection) => void; onSignOut: () => void }) {
   const [items, setItems] = useState<Connection[] | null>(null);
+  const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [access, setAccess] = useState<'read' | 'full'>('read');
+  const [access, setAccess] = useState<Access>('read');
   const [busy, setBusy] = useState<string | null>(null);
+  const [picked, setPicked] = useState<ProviderInfo | null>(null);
 
   const load = useCallback(async () => {
     try { setItems(await listConnections()); setError(null); }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not load your accounts'); }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); listProviders().then(setProviders).catch(() => {}); }, [load]);
 
-  async function connect(p: Connection['provider']) {
-    setBusy(p); setError(null);
+  async function signIn(p: ProviderInfo) {
+    setBusy(p.id); setError(null);
     try {
-      const { authorize_url } = await startConnect(p, access);
-      // Google and Microsoft show their own sign-in page. We never see the password.
+      const { authorize_url } = await startConnect(p.id as 'google_drive' | 'onedrive' | 'dropbox', access);
+      // The provider shows its own sign-in page. We never see the password.
       if (Platform.OS === 'web') await Linking.openURL(authorize_url);
       else await WebBrowser.openBrowserAsync(authorize_url);
       await load();
@@ -37,6 +43,13 @@ export function ConnectionsScreen({ onCheck, onSignOut }: { onCheck: (c: Connect
     finally { setBusy(null); }
   }
 
+  function choose(p: ProviderInfo) {
+    setError(null);
+    if (!p.available) { setPicked(p); return; }
+    if (p.kind === 'oauth') { setPicked(null); void signIn(p); return; }
+    setPicked(p);
+  }
+
   return (
     <View style={{ gap: 16 }}>
       <H1>Your cloud accounts</H1>
@@ -47,6 +60,7 @@ export function ConnectionsScreen({ onCheck, onSignOut }: { onCheck: (c: Connect
         <Card key={c._id}>
           <Row left={<><Body style={{ fontWeight: '700' }}>{providerName(c.provider)}</Body><Body muted>{c.account ?? 'Account'} · {c.access === 'full' ? 'can read and write' : 'read only'}</Body></>} />
           {c.status === 'needs_reconnect' && <Body style={{ color: colors.warnText }}>Sign-in expired. Disconnect and connect again.</Body>}
+          {c.status === 'pending' && <Body style={{ color: colors.warnText }}>Setup not finished. Disconnect it and start again, or finish the steps in AWS.</Body>}
           <View style={{ gap: 10 }}>
             <Button label="Check this drive" onPress={() => onCheck(c)} disabled={c.status !== 'connected'} />
             <Button kind="secondary" label="Disconnect" onPress={() => remove(c)} busy={busy === c._id} />
@@ -54,17 +68,106 @@ export function ConnectionsScreen({ onCheck, onSignOut }: { onCheck: (c: Connect
         </Card>
       ))}
       <Card>
-        <Body style={{ fontWeight: '700' }}>Add an account</Body>
+        <Body style={{ fontWeight: '700' }}>Connect a service</Body>
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           <Chip label="Read only" on={access === 'read'} onPress={() => setAccess('read')} />
           <Chip label="Read and write" on={access === 'full'} onPress={() => setAccess('full')} />
         </View>
         <Body muted>{access === 'read' ? 'Enough to check and copy out of this account.' : 'Needed to copy into this account.'}</Body>
-        <Button label="Connect Google Drive" onPress={() => connect('google_drive')} busy={busy === 'google_drive'} />
-        <Button kind="secondary" label="Connect OneDrive" onPress={() => connect('onedrive')} busy={busy === 'onedrive'} />
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+          {providers.map((p) => (
+            <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={`Connect ${p.label}`} onPress={() => choose(p)}
+              style={{ width: '47%', minHeight: 72, padding: 12, borderRadius: 12, borderWidth: picked?.id === p.id ? 2 : 1,
+                borderColor: picked?.id === p.id ? colors.primary : colors.border, opacity: p.available ? 1 : 0.6, justifyContent: 'center' }}>
+              <Text style={{ fontWeight: '700', color: colors.text }}>{busy === p.id ? 'Opening…' : p.label}</Text>
+              <Text style={{ fontSize: 12, color: colors.muted }}>{p.available ? p.note : p.kind === 'device' ? 'Coming soon' : 'Not set up yet'}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {picked && !picked.available && <Body muted>{picked.note}</Body>}
+        {picked?.available && picked.kind === 'aws_role' && <S3Form access={access} onDone={() => { setPicked(null); void load(); }} onError={setError} />}
+        {picked?.available && picked.kind === 'password' && <ServerForm provider={picked.id as 'sftp' | 'webdav'} access={access} onDone={() => { setPicked(null); void load(); }} onError={setError} />}
         <Button kind="secondary" label="Refresh" onPress={load} />
       </Card>
       <Button kind="secondary" label="Sign out" onPress={onSignOut} />
+    </View>
+  );
+}
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
+
+/** Amazon S3: no keys are shared. The person creates a role in their own account from a template we write, then pastes its address. */
+function S3Form({ access, onDone, onError }: { access: Access; onDone: () => void; onError: (m: string | null) => void }) {
+  const [bucket, setBucket] = useState('');
+  const [prefix, setPrefix] = useState('');
+  const [region, setRegion] = useState('us-east-1');
+  const [setup, setSetup] = useState<{ id: string; template: string } | null>(null);
+  const [arn, setArn] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function begin() {
+    setBusy(true); onError(null);
+    try { const r = await s3Start({ bucket: bucket.trim(), prefix: prefix.trim(), region: region.trim(), access }); setSetup({ id: r.connection_id, template: r.template }); }
+    catch (e) { onError(msg(e)); } finally { setBusy(false); }
+  }
+  async function verify() {
+    if (!setup) return;
+    setBusy(true); onError(null);
+    try { await s3Verify(setup.id, arn.trim()); onDone(); }
+    catch (e) { onError(msg(e)); } finally { setBusy(false); }
+  }
+
+  if (!setup) {
+    return (
+      <View style={{ gap: 10 }}>
+        <Body muted>No keys are shared. You create a role in your own AWS account that only lets Databunk {access === 'full' ? 'read and write' : 'read'} this one bucket. Delete the role any time to remove all access.</Body>
+        <Field label="Bucket name" value={bucket} onChangeText={setBucket} placeholder="my-company-files" />
+        <Field label="Folder inside the bucket (optional)" value={prefix} onChangeText={setPrefix} placeholder="projects/2024" />
+        <Field label="Region" value={region} onChangeText={setRegion} placeholder="us-east-1" />
+        <Button label="Next: get the AWS template" onPress={begin} busy={busy} disabled={bucket.trim().length < 3} />
+      </View>
+    );
+  }
+  return (
+    <View style={{ gap: 10 }}>
+      <Body style={{ fontWeight: '700' }}>1. Create the role in AWS</Body>
+      <Body muted>Open CloudFormation in your AWS account, choose Create stack, upload a template file and paste the text below into it. When the stack finishes, copy the RoleArn from its Outputs tab.</Body>
+      <Text selectable style={{ fontFamily: Platform.OS === 'web' ? 'monospace' : undefined, fontSize: 11, color: colors.text, backgroundColor: colors.ground, padding: 10, borderRadius: 8 }}>{setup.template}</Text>
+      <Body style={{ fontWeight: '700' }}>2. Paste the role address</Body>
+      <Field label="RoleArn" value={arn} onChangeText={setArn} placeholder="arn:aws:iam::123456789012:role/DatabunkAccess-…" />
+      <Button label="Check and connect" onPress={verify} busy={busy} disabled={arn.trim().length < 20} />
+    </View>
+  );
+}
+
+/** SFTP and WebDAV: an address and a login. The server checks it works before saving, and stores it encrypted. */
+function ServerForm({ provider, access, onDone, onError }: { provider: 'sftp' | 'webdav'; access: Access; onDone: () => void; onError: (m: string | null) => void }) {
+  const [address, setAddress] = useState('');
+  const [port, setPort] = useState('22');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [basePath, setBasePath] = useState('');
+  const [busy, setBusy] = useState(false);
+  const sftp = provider === 'sftp';
+
+  async function save() {
+    setBusy(true); onError(null);
+    try {
+      await connectServer({ provider, access, username: username.trim(), password, base_path: basePath.trim(),
+        ...(sftp ? { host: address.trim(), port: Number(port) || 22 } : { url: address.trim() }) });
+      setPassword(''); onDone();
+    } catch (e) { onError(msg(e)); } finally { setBusy(false); }
+  }
+
+  return (
+    <View style={{ gap: 10 }}>
+      <Body muted>Your login is checked now, then stored encrypted on the server. It is never shown again.{sftp ? ' The server\'s identity is remembered, so a different server answering later is refused.' : ' Use an https:// address.'}</Body>
+      <Field label={sftp ? 'Server address' : 'WebDAV address'} value={address} onChangeText={setAddress} keyboardType="url" placeholder={sftp ? 'files.example.com' : 'https://cloud.example.com/remote.php/dav/files/me'} />
+      {sftp && <Field label="Port" value={port} onChangeText={setPort} keyboardType="number-pad" />}
+      <Field label="Username" value={username} onChangeText={setUsername} />
+      <Field label="Password" value={password} onChangeText={setPassword} secureTextEntry />
+      <Field label="Folder to use (optional)" value={basePath} onChangeText={setBasePath} placeholder="/data" />
+      <Button label="Check and connect" onPress={save} busy={busy} disabled={!address.trim() || !username.trim() || !password} />
     </View>
   );
 }

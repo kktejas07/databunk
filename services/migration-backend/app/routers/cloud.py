@@ -5,7 +5,7 @@ from typing import Literal
 
 from pymongo import UpdateOne
 
-from .. import audit, cloudcopy, health, oauth, organize
+from .. import cloudauth, audit, cloudcopy, health, oauth, organize
 from .. import connectors  # noqa: F401  (registers the built-in connectors)
 from ..security import can_admin, new_id, now
 from .jobs import get_db, get_job, _need
@@ -32,13 +32,14 @@ async def _token(user: dict, provider: str, token: str | None, connection_id: st
         raise HTTPException(409, f"That connection is for {conn['provider']}, not {provider}")
     if write and conn["access"] != "full":
         raise HTTPException(409, "This connection was made with read-only access. Reconnect it with full access to copy into it.")
-    return await oauth.access_token(db, conn)
+    return await cloudauth.credential(db, conn)
 
 
 class ScanIn(BaseModel):
     source_token: str | None = Field(None, min_length=1, max_length=4096)
     source_connection_id: str | None = None
     hash_missing: bool = False
+    export_google_native: bool = False       # opt in: convert Google Docs/Sheets/Slides to Word/Excel/PowerPoint (unverified)
 
 
 class RelayIn(BaseModel):
@@ -48,6 +49,7 @@ class RelayIn(BaseModel):
     target_connection_id: str | None = None
     confirm_server_relay: bool = False
     max_files: int = Field(1000, ge=1, le=5000)
+    export_google_native: bool = False       # must match the scan, so the same files are exported
 
 
 @router.post("/jobs/{job_id}/cloud/scan")
@@ -59,6 +61,8 @@ async def cloud_scan(job_id: str, body: ScanIn, user: dict = Depends(can_admin))
         raise HTTPException(409, "This job's source is not a cloud")
     src = cloudcopy.make_provider(job["source_cloud_provider"], await _token(
         user, job["source_cloud_provider"], body.source_token, body.source_connection_id))
+    if body.export_google_native and hasattr(src, "export_native"):
+        src.export_native = True
     try:
         return await cloudcopy.scan(job_id, user, src, body.hash_missing, job["chunk_size"])
     finally:
@@ -77,6 +81,8 @@ async def cloud_relay(job_id: str, body: RelayIn, user: dict = Depends(can_admin
         user, job["source_cloud_provider"], body.source_token, body.source_connection_id))
     dst = cloudcopy.make_provider(job["cloud_provider"], await _token(
         user, job["cloud_provider"], body.target_token, body.target_connection_id, write=True))
+    if body.export_google_native and hasattr(src, "export_native"):
+        src.export_native = True
     try:
         return await cloudcopy.relay(job_id, user, src, dst, max_files=body.max_files)
     finally:
