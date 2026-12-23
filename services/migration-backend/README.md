@@ -91,3 +91,14 @@ serves the coming-soon site (compose path `services/migration-backend/docker-com
 on port 8000, and set the environment values listed at the top of that file. MongoDB has no published port and is not on the shared
 network. Back up the `mongo-data` volume, and keep a safe copy of `TOKEN_ENC_KEY`: without it, saved cloud sign-ins cannot be read.
 (Written but not yet built or run: the sandbox I used has no Docker daemon.)
+
+## Upload from this device
+
+A job with `source_type: "local"` sends files from the person's phone or computer into a connected cloud or server.
+
+1. The app reads each file in pieces, makes its SHA-256, and posts the manifest (`/jobs/{id}/manifest`). Plan, organize, approve and start work as for any other job.
+2. `POST /jobs/{id}/local/begin` with `target_connection_id` and `confirm_server_relay=true` (admins only) picks the destination.
+3. `PUT /jobs/{id}/local/files/{file_id}/chunks/{index}` sends one chunk (raw bytes) in order. Chunk 0 starts the file over; repeating the chunk just stored is harmless.
+4. `POST /jobs/{id}/local/files/{file_id}/finish` closes the upload and compares the destination's hash (or the hash of the bytes received) with the SHA-256 the app declared. A mismatch is retried, then marked failed.
+
+Bytes pass through server memory one chunk at a time and are never stored or logged. Upload sessions live in the server process, so a restart makes the app start the current file again from chunk 0. Uploads are not resumable after the app is closed, because the files must be picked again.

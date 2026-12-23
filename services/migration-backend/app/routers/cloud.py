@@ -137,8 +137,8 @@ async def organize_job(job_id: str, body: OrganizeIn, user: dict = Depends(can_a
     db = get_db()
     job = await get_job(db, user, job_id)
     _need(job, "planned")
-    if job.get("source_type") != "cloud" or job.get("target_type") != "cloud":
-        raise HTTPException(409, "Layouts apply to cloud-to-cloud jobs only")
+    if job.get("source_type") not in ("cloud", "local") or job.get("target_type") != "cloud":
+        raise HTTPException(409, "Layouts apply to jobs that copy into a cloud or server only")
     docs = [f async for f in db.files.find({"job_id": job_id, "decision": "transfer"}, {"path": 1, "size": 1, "modified_at": 1})]
     mapping = organize.plan_paths(docs, body.layout)
     sizes = {f["path"]: f["size"] for f in docs}
