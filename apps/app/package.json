@@ -14,6 +14,7 @@
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",
+    "@noble/curves": "^2.5.2",
     "@noble/hashes": "^2.5.1",
     "expo": "~58.1.2",
     "expo-crypto": "~58.0.0",
