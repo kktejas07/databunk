@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform, TextInput, View } from 'react-native';
 import { Device, Pairing, claimPairing, createPairing, listDevices, readPairing, registerDevice } from '../api';
-import { devicePublicKey, rememberDevice, thisDeviceId, thisPlatform, verificationNumber } from '../deviceKeys';
+import { devicePublicKey, pairedSession, rememberDevice, thisDeviceId, thisPlatform } from '../deviceKeys';
 import { bytes } from '../format';
 import { colors } from '../theme';
 import { Body, Button, Card, ErrorText, H1 } from '../ui';
@@ -52,7 +52,7 @@ export function DevicesScreen({ onBack }: { onBack: () => void }) {
             if (timer.current) clearInterval(timer.current);
             const fresh = await listDevices();            // the other device registered after this list was loaded
             setDevices(fresh);
-            setPaired({ name: fresh.find((d) => d.id === s.target_device_id)?.name ?? 'the other device', number: verificationNumber(pubkey, s.target_public_key) });
+            setPaired({ name: fresh.find((d) => d.id === s.target_device_id)?.name ?? 'the other device', number: (await pairedSession(s.target_public_key, p.pairing_id)).number });
             setCode(null);
           } else if (s.expired || Date.now() > until) {
             if (timer.current) clearInterval(timer.current);
@@ -70,7 +70,7 @@ export function DevicesScreen({ onBack }: { onBack: () => void }) {
       const pubkey = await devicePublicKey();
       const r = await claimPairing(entered.replace(/\s/g, ''), myDevice.id, pubkey);
       if (!r.source_public_key) throw new Error('The other device did not share a key. Show a new code there.');
-      setPaired({ name: nameOf(r.source_device_id), number: verificationNumber(r.source_public_key, pubkey) });
+      setPaired({ name: nameOf(r.source_device_id), number: (await pairedSession(r.source_public_key, r.pairing_id)).number });
       setEntered('');
     } catch (e) { setError(msg(e)); } finally { setBusy(false); }
   }
