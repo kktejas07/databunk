@@ -184,3 +184,14 @@ export type MoveRow = {
 };
 export const listMoves = () => api<MoveRow[]>('/moves');
 export const continueBackground = (id: string) => post<BgRun>(`/jobs/${id}/cloud/relay/background/continue`);
+
+// ---- Devices and pairing ----
+export type Device = { id: string; name: string; platform: 'android' | 'ios' | 'windows' | 'macos' | 'linux'; model: string; storage_total: number; storage_free: number };
+export type Pairing = { pairing_id: string; status: 'open' | 'claimed'; source_device_id: string; target_device_id: string | null; source_public_key: string | null; target_public_key: string | null; expired: boolean };
+export const listDevices = () => api<Device[]>('/devices');
+export const registerDevice = (name: string, platform: Device['platform']) => post<Device>('/devices', { name, platform });
+export const createPairing = (sourceDeviceId: string, publicKey: string) =>
+  post<{ pairing_id: string; code: string; expires_in: number }>('/pairings', { source_device_id: sourceDeviceId, public_key: publicKey });
+export const claimPairing = (code: string, targetDeviceId: string, publicKey: string) =>
+  post<{ pairing_id: string; source_device_id: string; source_public_key: string | null; target_public_key: string | null }>('/pairings/claim', { code, target_device_id: targetDeviceId, public_key: publicKey });
+export const readPairing = (id: string) => api<Pairing>(`/pairings/${id}`);
