@@ -33,7 +33,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Step { SIGN_IN, ROLE, PAIR_SOURCE, PAIR_TARGET, CONFIRM, REVIEW, TRANSFER }
+private enum class Step { SIGN_IN, ROLE, PAIR_SOURCE, PAIR_TARGET, CONFIRM, WAIT_JOB, REVIEW, TRANSFER }
 
 @Composable
 fun FlowScreen(startService: (Intent) -> Unit) {
@@ -96,11 +96,20 @@ fun FlowScreen(startService: (Intent) -> Unit) {
                 Text(session!!.confirmationCode, style = MaterialTheme.typography.displayMedium)
                 Text("If the numbers differ, press No. Someone may be interfering.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { step = if (isSource) Step.REVIEW else Step.TRANSFER }) { Text("Yes, they match") }
+                    Button(onClick = {
+                        if (isSource) step = Step.REVIEW
+                        else { step = Step.WAIT_JOB; message = ""
+                            launch { // the old phone scans and approves; this phone finds the job by itself, no job id to type
+                                while (jobId.isEmpty() && step == Step.WAIT_JOB) {
+                                    pickIncomingJob(client!!.listJobs(), deviceId)?.let { jobId = it.id; step = Step.TRANSFER }
+                                    if (jobId.isEmpty()) kotlinx.coroutines.delay(2000)
+                                }
+                            } }
+                    }) { Text("Yes, they match") }
                     OutlinedButton(onClick = { session = null; step = Step.ROLE; message = "Pairing cancelled" }) { Text("No") }
                 }
-                if (!isSource) OutlinedTextField(jobId, { jobId = it }, label = { Text("Job id shown on the old phone") }, modifier = Modifier.fillMaxWidth())
             }
+            Step.WAIT_JOB -> Text("Waiting for the old phone to scan and approve the plan...")
             Step.REVIEW -> { // old phone: scan, then show what will happen before anything is sent
                 Button(onClick = {
                     perms.launch(buildList {
@@ -134,7 +143,6 @@ fun FlowScreen(startService: (Intent) -> Unit) {
                         TextButton(onClick = { launch { examples = examples + (k to client!!.planExamples(jobId, k)) } }) { Text("show examples") }
                         examples[k]?.forEach { Text("  $it", style = MaterialTheme.typography.bodySmall) }
                     }
-                    Text("Job id (type this on the new phone): $jobId")
                     Button(onClick = { launch { client!!.approveAndStart(jobId); step = Step.TRANSFER; message = "" } }) { Text("Approve plan and start") }
                 }
             }

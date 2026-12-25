@@ -7,6 +7,7 @@ fun main() {
     registerTcp()
     registerScan()
     registerPairing()
+    registerIncomingJob()
     var failed = 0
     for ((name, body) in tests) {
         try {
