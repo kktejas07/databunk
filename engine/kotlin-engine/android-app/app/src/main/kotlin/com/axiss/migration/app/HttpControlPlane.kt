@@ -10,7 +10,9 @@ import java.net.URL
 class ShareResult(val link: String, val pin: String?, val expiresAt: String)
 
 class HttpControlPlane(private val base: String, private var token: String) : ControlPlane, ManifestApi, PairingApi {
-    private fun call(method: String, path: String, body: String? = null, auth: Boolean = true): JSONObject {
+    private fun call(method: String, path: String, body: String? = null, auth: Boolean = true): JSONObject = JSONObject(callText(method, path, body, auth))
+
+    private fun callText(method: String, path: String, body: String? = null, auth: Boolean = true): String {
         val c = URL("$base$path").openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
@@ -24,7 +26,7 @@ class HttpControlPlane(private val base: String, private var token: String) : Co
             val code = c.responseCode
             val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
             if (code !in 200..299) throw ControlPlaneException("backend said $code")
-            return JSONObject(text)
+            return text
         } catch (e: IOException) {
             throw ControlPlaneException("backend unreachable", e)
         } finally { c.disconnect() }
@@ -108,6 +110,12 @@ class HttpControlPlane(private val base: String, private var token: String) : Co
         val u = URL(base)
         val origin = "${u.protocol}://${u.host}${if (u.port != -1) ":" + u.port else ""}"
         return ShareResult(origin + j.getString("html_url"), j.optString("pin").ifEmpty { null }.takeIf { !j.isNull("pin") }, j.getString("expires_at"))
+    }
+    /** The jobs in this workspace, newest first. The new phone uses this to find the job meant for it, so nobody types a job id. */
+    fun listJobs(): List<JobBrief> {
+        val a = org.json.JSONArray(callText("GET", "/jobs"))
+        return (0 until a.length()).map { val j = a.getJSONObject(it)
+            JobBrief(j.getString("id"), j.optString("target_device_id").ifEmpty { null }.takeIf { !j.isNull("target_device_id") }, j.getString("status"), j.optString("created_at")) }
     }
     fun approveAndStart(jobId: String) { call("POST", "/jobs/$jobId/approve"); call("POST", "/jobs/$jobId/start") }
 }

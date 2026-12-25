@@ -294,3 +294,21 @@ fun registerPairing() {
         check(SessionKeyPair.confirmationCode(a.deriveSessionKey(mitm.publicKeyBase64, "p")) != c, "swapped key shows a different code")
     }
 }
+
+fun registerIncomingJob() {
+    val me = "dev-new"
+    fun job(id: String, target: String?, status: String, at: String) = com.axiss.migration.engine.JobBrief(id, target, status, at)
+    test("incoming job: finds the approved job aimed at this phone") {
+        val got = com.axiss.migration.engine.pickIncomingJob(listOf(job("a", me, "approved", "2026-12-26T01:00:00Z")), me)
+        check(got?.id == "a") { "expected job a, got $got" }
+    }
+    test("incoming job: ignores jobs for other phones and jobs not yet approved") {
+        val jobs = listOf(job("other", "dev-else", "approved", "2026-12-26T02:00:00Z"), job("scan", me, "planned", "2026-12-26T02:00:00Z"),
+            job("done", me, "completed", "2026-12-26T02:00:00Z"), job("nul", null, "approved", "2026-12-26T02:00:00Z"))
+        check(com.axiss.migration.engine.pickIncomingJob(jobs, me) == null) { "should wait until the old phone approves" }
+    }
+    test("incoming job: newest matching job wins, and one already transferring still counts") {
+        val jobs = listOf(job("old", me, "approved", "2026-12-25T10:00:00Z"), job("new", me, "transferring", "2026-12-26T01:00:00Z"))
+        check(com.axiss.migration.engine.pickIncomingJob(jobs, me)?.id == "new")
+    }
+}

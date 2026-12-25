@@ -15,7 +15,7 @@ Not done: Gradle build (files are unbuilt), Android/iOS code, Android app UI, fo
 
 ## Android app (`android-app/`)
 UNVERIFIED: written but never built or run. Gradle project, manifest (permissions, dataSync foreground service), `HttpControlPlane` (HttpURLConnection + org.json), `TransferService`, and a plain Compose screen. Open `android-app/` in Android Studio, fix version mismatches, and test on two phones.
-Known shortcuts: the session key and job id are typed in by hand; whole-storage scanning/manifest creation on the phone is not written; no Wi-Fi Direct wiring in the UI yet; the receiver is not tied to the paired device.
+Known shortcuts: the old phone types the new phone's address (the job id is now found automatically); whole-storage scanning/manifest creation on the phone is not written; no Wi-Fi Direct wiring in the UI yet; the receiver is not tied to the paired device.
 
 Update: `Manifest.kt` + `JvmScan.kt` add the phone-side scanner (walk, hash, batched upload; symlinks never followed). Tested on JVM and end to end (scan, upload, analyse, transfer, verify). The Android version of the upload call and the screen button to start a scan are written but unverified.
 
@@ -29,3 +29,5 @@ Update: after a transfer the old phone can finish the job and share the audit re
 
 
 iOS: see `ios/README.md`. Swift package and tests written but never compiled; the protocol is verified by shared test vectors (`ios/TestVectors`, `verify_vectors.py` passes 21/21 using an independent Python implementation). `SessionKeyPair.fromRawPrivateKey` and `SPKI_X25519_PREFIX` were added to the Kotlin engine for this.
+
+Update: the new phone no longer asks for a job id. After the numbers match it waits, checks the backend every 2 seconds for an approved job aimed at its own device (`pickIncomingJob`, 3 JVM tests, 26 total), and starts receiving as soon as the old phone approves. UNVERIFIED on Android: the screen change and `listJobs()` were never compiled or run.
