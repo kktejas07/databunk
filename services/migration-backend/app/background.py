@@ -102,7 +102,7 @@ async def _run(job_id: str) -> None:
             job = await J.get_job(db, user, job_id)
             src, dst = await _providers(db, run, job)
             try:
-                r = await cloudcopy.relay(job_id, user, src, dst, max_files=BATCH)
+                r = await cloudcopy.relay(job_id, user, src, dst, max_files=BATCH, should_stop=lambda: _cancelled(db, job_id))
             finally:
                 await _close(src)
                 await _close(dst)

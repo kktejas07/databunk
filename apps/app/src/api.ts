@@ -175,3 +175,12 @@ export const filesToSend = (id: string) => api<{ remaining_files: number; files:
 export const sendChunk = (id: string, fileId: string, index: number, data: Uint8Array) =>
   api<{ stored: number }>(`/jobs/${id}/local/files/${fileId}/chunks/${index}`, { method: 'PUT', body: data as unknown as BodyInit, headers: { 'Content-Type': 'application/octet-stream' } });
 export const finishLocalFile = (id: string, fileId: string) => post<{ state: 'verified' | 'retry' | 'failed' }>(`/jobs/${id}/local/files/${fileId}/finish`);
+
+// ---- Moves in progress and finished ----
+export type MoveRow = {
+  id: string; created_at: string | null; status: string; from: string; to: string | null; from_device: boolean;
+  files: { pending: number; verified: number; failed: number }; bytes: { pending: number; verified: number; failed: number }; percent: number;
+  copy: BgRun | null;
+};
+export const listMoves = () => api<MoveRow[]>('/moves');
+export const continueBackground = (id: string) => post<BgRun>(`/jobs/${id}/cloud/relay/background/continue`);

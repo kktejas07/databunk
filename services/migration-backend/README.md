@@ -102,3 +102,7 @@ A job with `source_type: "local"` sends files from the person's phone or compute
 4. `POST /jobs/{id}/local/files/{file_id}/finish` closes the upload and compares the destination's hash (or the hash of the bytes received) with the SHA-256 the app declared. A mismatch is retried, then marked failed.
 
 Bytes pass through server memory one chunk at a time and are never stored or logged. Upload sessions live in the server process, so a restart makes the app start the current file again from chunk 0. Uploads are not resumable after the app is closed, because the files must be picked again.
+
+## Moves list
+
+`GET /api/moves` lists the workspace's copies (newest first, admins only) with files and bytes verified, pending and failed, plus the server copy's status. `POST /api/jobs/{id}/cloud/relay/background/continue` continues a stopped, failed or interrupted copy with the accounts it was started with. "Stop" is checked between files, so it takes effect after the file being copied, not after a whole batch.
