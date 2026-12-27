@@ -10,7 +10,8 @@
     "ios": "expo start --ios",
     "android": "expo start --android",
     "export:web": "expo export --platform web",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:pairing": "node --experimental-strip-types scripts/check-pairing-vectors.mts"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.19",
