@@ -5,7 +5,7 @@ from typing import Literal
 
 from pymongo import UpdateOne
 
-from .. import background, cloudauth, audit, cloudcopy, health, oauth, organize
+from .. import background, cloudauth, audit, cloudcopy, health, organize
 from .. import connectors  # noqa: F401  (registers the built-in connectors)
 from ..security import can_admin, new_id, now
 from .jobs import get_db, get_job, _need

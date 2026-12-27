@@ -10,11 +10,12 @@ from dataclasses import dataclass, field
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
-from . import audit, cloudauth, cloudcopy
+from . import audit, cloudcopy
 from .cloudcopy import ProviderError, QuotaExceeded
 from .routers import jobs as J
 from .routers.cloud import _close, _token
-from .security import can_admin, now
+from .config import settings
+from .security import can_admin
 
 router = APIRouter(tags=["local"])
 
@@ -93,6 +94,10 @@ async def put_chunk(job_id: str, file_id: str, index: int, request: Request, use
     if index < 0 or index >= f["chunk_count"]:
         raise HTTPException(400, f"Chunk index out of range; file has {f['chunk_count']} chunks")
     size, chunk = f["size"], job["chunk_size"]
+    expected = min(chunk, size - index * chunk)
+    declared = request.headers.get("content-length")
+    if (declared and declared.isdigit() and int(declared) > min(settings.max_chunk_bytes, expected)) or expected > settings.max_chunk_bytes:
+        raise HTTPException(413, "Chunk is larger than allowed")      # refused before the body is read into memory
     data = await request.body()
     if len(data) != min(chunk, size - index * chunk):
         raise HTTPException(400, "Chunk has the wrong length")

@@ -11,6 +11,9 @@ class Settings:
     access_minutes = int(os.getenv("ACCESS_MINUTES", "30"))
     refresh_days = int(os.getenv("REFRESH_DAYS", "14"))
     pairing_seconds = int(os.getenv("PAIRING_SECONDS", "300"))
+    login_max_failures = int(os.getenv("LOGIN_MAX_FAILURES", "8"))      # wrong passwords per email within the window
+    login_window_seconds = int(os.getenv("LOGIN_WINDOW_SECONDS", "900"))
+    max_chunk_bytes = int(os.getenv("MAX_CHUNK_BYTES", str(64 * 1024 * 1024)))  # hard cap on one uploaded chunk
     pairing_max_failures = int(os.getenv("PAIRING_MAX_FAILURES", "5"))
     default_chunk_size = 8 * 1024 * 1024
     min_chunk_size = 1 * 1024 * 1024
