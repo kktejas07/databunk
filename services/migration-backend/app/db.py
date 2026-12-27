@@ -24,6 +24,7 @@ async def connect():
 
 
 async def ensure_indexes(db):
+    await db.login_failures.create_index("at", expireAfterSeconds=3600)
     await db.users.create_index("email", unique=True)
     await db.devices.create_index("org_id")
     await db.jobs.create_index([("org_id", 1), ("created_at", -1)])

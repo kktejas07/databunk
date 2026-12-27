@@ -17,7 +17,6 @@ from fastapi import HTTPException
 
 from . import audit
 from .routers import jobs as J
-from .security import now
 
 
 @dataclass

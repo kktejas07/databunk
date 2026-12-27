@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Query
 
 from .. import audit
 from ..db import get_db
-from ..security import current_user, require_roles
+from ..security import require_roles
 
 router = APIRouter(tags=["audit"])
 # Admins and auditors read the log; ordinary users do not.

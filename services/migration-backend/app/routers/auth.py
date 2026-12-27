@@ -1,9 +1,12 @@
 from typing import Literal
 
+import time
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import audit
+from ..config import settings
 from ..db import get_db
 from ..security import (
     can_admin, current_user, decode_token, hash_password, make_token, new_id, now,
@@ -65,9 +68,19 @@ async def register(body: Register):
 @router.post("/auth/login")
 async def login(body: Login):
     db = get_db()
-    user = await db.users.find_one({"email": body.email.lower()})
+    email = body.email.lower()
+    # Slow down password guessing. The count is per email (a proxy hides the caller's address), and unknown emails count too,
+    # so the answer never reveals whether an account exists. A correct password clears the count.
+    window = time.time() - settings.login_window_seconds
+    recent = [f async for f in db.login_failures.find({"email": email, "at": {"$gt": window}}).sort("at", 1)]
+    if len(recent) >= settings.login_max_failures:
+        wait = max(1, int(recent[0]["at"] + settings.login_window_seconds - time.time()))
+        raise HTTPException(429, "Too many wrong passwords. Try again later.", headers={"Retry-After": str(wait)})
+    user = await db.users.find_one({"email": email})
     if not user or not user.get("password") or not verify_password(body.password, user["password"]):
+        await db.login_failures.insert_one({"_id": new_id(), "email": email, "at": time.time()})
         raise HTTPException(401, "Wrong email or password")
+    await db.login_failures.delete_many({"email": email})
     await audit.record(db, user["org_id"], user["_id"], "sign_in")
     return await issue_tokens(db, user)
 

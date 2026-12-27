@@ -150,3 +150,12 @@ async def test_layout_by_type_applies_to_device_uploads(client):
     await client.post(f"/api/jobs/{job}/analyze", headers=auth(owner))
     r = await client.post(f"/api/jobs/{job}/organize", headers=auth(owner), json={"layout": "by_type", "preview": False})
     assert r.status_code == 200, r.text
+
+
+async def test_oversized_chunk_refused_before_it_is_read(client, monkeypatch):
+    from app.config import settings
+    dst = FakeCloud("onedrive")
+    owner, job, ids, _ = await prepare(client, dst, {"big.bin": b"x" * (CHUNK + 5)})
+    monkeypatch.setattr(settings, "max_chunk_bytes", 1000)
+    r = await put(client, owner, job, ids["big.bin"], 0, b"x" * CHUNK)
+    assert r.status_code == 413
