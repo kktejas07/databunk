@@ -78,7 +78,7 @@ async def login(body: Login):
         raise HTTPException(429, "Too many wrong passwords. Try again later.", headers={"Retry-After": str(wait)})
     user = await db.users.find_one({"email": email})
     if not user or not user.get("password") or not verify_password(body.password, user["password"]):
-        await db.login_failures.insert_one({"_id": new_id(), "email": email, "at": time.time()})
+        await db.login_failures.insert_one({"_id": new_id(), "email": email, "at": time.time(), "created": now()})
         raise HTTPException(401, "Wrong email or password")
     await db.login_failures.delete_many({"email": email})
     await audit.record(db, user["org_id"], user["_id"], "sign_in")

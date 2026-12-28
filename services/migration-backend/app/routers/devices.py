@@ -105,7 +105,7 @@ async def claim_pairing(body: ClaimIn, user: dict = Depends(can_operate)):
         {"org_id": user["org_id"], "code_hash": _code_hash(user["org_id"], body.code), "status": "open"}
     )
     if not pairing or pairing["expires_at"] < time.time():
-        await db.pair_failures.insert_one({"_id": new_id(), "user_id": user["_id"], "at": time.time()})
+        await db.pair_failures.insert_one({"_id": new_id(), "user_id": user["_id"], "at": time.time(), "created": now()})
         raise HTTPException(404, "Code is wrong or has expired")
     if pairing["source_device_id"] == body.target_device_id:
         raise HTTPException(400, "A device cannot pair with itself")

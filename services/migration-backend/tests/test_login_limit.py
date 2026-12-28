@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from conftest import register
 
 from app.config import settings
@@ -37,3 +39,11 @@ async def test_other_accounts_are_not_affected(client, monkeypatch):
         await login(client, "a@x.test", "wrong-password")
     assert (await login(client, "a@x.test", "wrong-password")).status_code == 429
     assert (await login(client, "b@x.test", "correct-horse-battery")).status_code == 200
+
+
+async def test_failure_records_carry_a_real_date_so_the_database_can_expire_them(client):
+    await login(client, "nobody@x.test", "whatever-password")
+    doc = await client.database.login_failures.find_one({"email": "nobody@x.test"})
+    assert isinstance(doc["created"], datetime)
+    indexes = await client.database.login_failures.index_information()
+    assert any(i["key"][0][0] == "created" and i.get("expireAfterSeconds") for i in indexes.values())
