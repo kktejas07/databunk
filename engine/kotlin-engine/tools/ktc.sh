@@ -10,4 +10,4 @@ CP=$(ls $L/kotlin-compiler-embeddable-*.jar $L/kotlin-stdlib-2*.jar $L/kotlin-sc
 mkdir -p "$OUT"
 java -cp "$CP" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect \
   -jvm-target 17 -Werror \
-  -cp "$L/kotlin-stdlib-2.0.21.jar${EXTRA:+:$EXTRA}" -d "$OUT" "$@" 2>&1 | grep -v "Picked up" || true
+  -cp "$L/kotlin-stdlib-2.0.21.jar${EXTRA:+:$EXTRA}" -d "$OUT" "$@" 2>&1 | { grep -v "Picked up" || true; }   # a compile error still fails the script

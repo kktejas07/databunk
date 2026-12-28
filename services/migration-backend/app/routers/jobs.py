@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import ipaddress
 import math
 from datetime import datetime, timedelta, timezone
 from typing import Literal
@@ -309,6 +310,30 @@ async def start_transfer(job_id: str, user: dict = Depends(can_operate)):
     await db.jobs.update_one({"_id": job_id}, {"$set": {"status": "transferring", "started_at": now().isoformat(), "preflight": []}})
     await audit.record(db, job["org_id"], user["_id"], "transfer_started", job_id)
     return {"status": "transferring"}
+
+
+class ReceiverIn(BaseModel):
+    host: str = Field(max_length=45)
+
+
+@router.post("/jobs/{job_id}/receiver")
+async def receiver_ready(job_id: str, body: ReceiverIn, user: dict = Depends(can_operate)):
+    """The receiving device says which address it is listening on, so the sending device can find it.
+    Only a private network address is accepted. File content is still sealed with the pairing key."""
+    db = get_db()
+    job = await get_job(db, user, job_id)
+    _need(job, "approved", "transferring")
+    if job.get("target_type") != "device":
+        raise HTTPException(409, "Only a move to another device has a receiver")
+    try:
+        ip = ipaddress.ip_address(body.host)
+    except ValueError:
+        raise HTTPException(400, "That is not an IP address") from None
+    if ip.version != 4 or not ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified:
+        raise HTTPException(400, "The address must be on a private local network")
+    await db.jobs.update_one({"_id": job_id}, {"$set": {"receiver_host": str(ip)}})
+    await audit.record(db, job["org_id"], user["_id"], "receiver_ready", job_id)
+    return {"receiver_host": str(ip)}
 
 
 @router.post("/jobs/{job_id}/files/{file_id}/chunks")

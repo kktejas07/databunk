@@ -312,3 +312,24 @@ fun registerIncomingJob() {
         check(com.axiss.migration.engine.pickIncomingJob(jobs, me)?.id == "new")
     }
 }
+
+fun registerLongTransfer() {
+    test("sign-in renewal: many threads refused at once renew only once") {
+        var renewals = 0
+        val s = com.axiss.migration.engine.jvm.TokenSession(com.axiss.migration.engine.jvm.Tokens("a1", "r1")) { r ->
+            check(r == "r1") { "a refresh token was used twice" }
+            renewals++; Thread.sleep(20); com.axiss.migration.engine.jvm.Tokens("a2", "r2")
+        }
+        val got = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val threads = (1..8).map { Thread { got.add(s.renewAfter("a1")) } }
+        threads.forEach { it.start() }; threads.forEach { it.join() }
+        check(renewals == 1 && got.size == 8 && got.all { it == "a2" }) { "renewals=$renewals got=$got" }
+    }
+    test("phone address: picks Wi-Fi over others and never mobile data, VPN or public addresses") {
+        fun ip(s: String) = java.net.InetAddress.getByName(s)
+        fun pick(c: List<Pair<String, java.net.InetAddress>>) = com.axiss.migration.engine.jvm.pickLanAddress(c)
+        check(pick(listOf("rmnet0" to ip("10.1.2.3"), "eth0" to ip("192.168.5.5"), "wlan0" to ip("192.168.1.20"))) == "192.168.1.20")
+        check(pick(listOf("wlan0" to ip("192.168.1.20"), "p2p0" to ip("192.168.49.1"))) == "192.168.49.1")
+        check(pick(listOf("rmnet0" to ip("10.1.2.3"), "tun0" to ip("10.8.0.2"), "wlan0" to ip("8.8.8.8"), "wlan1" to ip("fe80::1"))) == null)
+    }
+}

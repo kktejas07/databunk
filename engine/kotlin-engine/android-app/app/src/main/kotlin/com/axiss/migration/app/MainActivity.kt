@@ -72,7 +72,7 @@ fun FlowScreen(startService: (Intent) -> Unit) {
                 OutlinedTextField(password, { password = it }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth())
                 Button(onClick = {
                     launch {
-                        val c = HttpControlPlane(api, ""); c.login(email, password)
+                        val c = HttpControlPlane(api); c.login(email, password)
                         val st = android.os.StatFs(Environment.getDataDirectory().path)
                         deviceId = c.registerDevice(Build.MODEL, st.availableBytes, st.totalBytes)
                         client = c; step = Step.ROLE; message = ""
@@ -118,7 +118,6 @@ fun FlowScreen(startService: (Intent) -> Unit) {
                         else { add(Manifest.permission.ACCESS_FINE_LOCATION); add(Manifest.permission.READ_EXTERNAL_STORAGE) }
                     }.toTypedArray())
                 }) { Text("Grant permissions") }
-                OutlinedTextField(peerHost, { peerHost = it }, label = { Text("New phone's address (shown there once connected)") }, modifier = Modifier.fillMaxWidth())
                 if (jobId.isEmpty()) Button(onClick = {
                     launch {
                         val c = client!!
@@ -147,12 +146,26 @@ fun FlowScreen(startService: (Intent) -> Unit) {
                 }
             }
             Step.TRANSFER -> {
-                Button(onClick = {
+                fun startTransfer(host: String) {
                     val key = Base64.getEncoder().encodeToString(session!!.sessionKey)
                     val root = if (isSource) Environment.getExternalStorageDirectory() else ctx.getExternalFilesDir(null)!!
-                    startService(Intent(ctx, TransferService::class.java).putExtra("role", if (isSource) "send" else "receive")
-                        .putExtra("api", api).putExtra("token", client!!.currentToken()).putExtra("job", jobId).putExtra("host", peerHost)
-                        .putExtra("key", key).putExtra("root", root.path))
+                    TransferService.client = client
+                    ctx.startService(Intent(ctx, TransferService::class.java).putExtra("role", if (isSource) "send" else "receive")
+                        .putExtra("job", jobId).putExtra("host", host).putExtra("key", key).putExtra("root", root.path))
+                }
+                if (isSource) OutlinedTextField(peerHost, { peerHost = it }, label = { Text("New phone's address (leave empty to find it automatically)") }, modifier = Modifier.fillMaxWidth())
+                Button(onClick = {
+                    launch {
+                        if (isSource) {
+                            val host = peerHost.ifBlank { client!!.receiverAddress(jobId).orEmpty() }
+                            if (host.isEmpty()) message = "Press Start receiving on the new phone first."
+                            else { message = ""; startTransfer(host) }
+                        } else {
+                            val host = localLanAddress()
+                            if (host == null) message = "Put both phones on the same Wi-Fi, then try again."
+                            else { client!!.publishReceiverAddress(jobId, host); message = "This phone is at $host"; startTransfer("") }
+                        }
+                    }
                 }) { Text(if (isSource) "Send now" else "Start receiving") }
                 Text(serviceStatus)
                 if (isSource && serviceStatus.startsWith("Done")) {
