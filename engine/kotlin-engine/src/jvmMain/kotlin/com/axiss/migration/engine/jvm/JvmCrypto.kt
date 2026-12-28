@@ -67,7 +67,7 @@ class AesGcmChunkCrypto(key: ByteArray) : ChunkCrypto {
 /**
  * One side of the key agreement done when two devices pair. Each device sends its public key through the
  * backend's pairing record; the private key never leaves the device. Both sides derive the same 256-bit key.
- * X25519 needs Android 13 or newer; older Android versions need a library such as BouncyCastle or libsodium.
+ * X25519 is built into Android from version 13; on older versions the app adds BouncyCastle (see MainActivity).
  */
 class SessionKeyPair private constructor(private val pair: KeyPair) {
     val publicKeyBase64: String = Base64.getEncoder().encodeToString(pair.public.encoded)
@@ -100,8 +100,7 @@ class SessionKeyPair private constructor(private val pair: KeyPair) {
             val priv = kf.generatePrivate(java.security.spec.PKCS8EncodedKeySpec(PKCS8_X25519_PREFIX + raw))
             // The public key is derived by agreeing with the base point (u = 9), which gives clamp(priv) * 9 = the public key.
             val base = ByteArray(32).also { it[0] = 9 }
-            val xdh = java.security.spec.XECPublicKeySpec(java.security.spec.NamedParameterSpec.X25519, java.math.BigInteger(1, base.reversedArray()))
-            val ka = KeyAgreement.getInstance("X25519"); ka.init(priv); ka.doPhase(kf.generatePublic(xdh), true)
+            val ka = KeyAgreement.getInstance("X25519"); ka.init(priv); ka.doPhase(kf.generatePublic(X509EncodedKeySpec(SPKI_X25519_PREFIX + base)), true)
             val pubRaw = ka.generateSecret()
             val pub = kf.generatePublic(X509EncodedKeySpec(SPKI_X25519_PREFIX + pubRaw))
             return SessionKeyPair(KeyPair(pub, priv))

@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from . import audit, cloudcopy
 from .cloudcopy import ProviderError, QuotaExceeded
 from .routers import jobs as J
+from .routers import cloud
 from .routers.cloud import _close, _token
 from .config import settings
 from .security import can_admin
@@ -78,7 +79,7 @@ async def _provider(user: dict, job: dict):
     cid = job.get("local_connection_id")
     if not cid:
         raise HTTPException(409, "Call /local/begin first")
-    return cloudcopy.make_provider(job["cloud_provider"], await _token(user, job["cloud_provider"], None, cid, write=True))
+    return await cloud._provider(user, job["cloud_provider"], None, cid, write=True)
 
 
 @router.put("/jobs/{job_id}/local/files/{file_id}/chunks/{index}")

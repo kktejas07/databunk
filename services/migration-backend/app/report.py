@@ -81,6 +81,7 @@ async def build(db, job: dict) -> dict:
         "large": {"files": len(large), "bytes": sum(f["size"] for f in large), "sample": top(large)},
         "policy": sorted(by_rule.values(), key=lambda r: -r["files"]),
         "failed_files": failed[:500],
+        "left_out": job.get("left_out") or [],
         "verification": {"verified_files": totals["verified"]["files"], "hash_mismatches": mismatches},
         "audit": chain,
     }
@@ -105,6 +106,9 @@ def recommend(r: dict) -> list[str]:
         out.append(f"{t['block']['files']} files were blocked by policy and remain only on the source.")
     if t.get("failed", {}).get("files"):
         out.append(f"Re-run the transfer for {t['failed']['files']} failed files before wiping the source.")
+    left = sum(x["files"] for x in r["left_out"])
+    if left:
+        out.append(f"{left} items could not be moved and exist only in the source. See the list before you remove anything there.")
     if not r["audit"]["ok"]:
         out.append("The audit chain failed verification. Treat this report as unreliable and investigate.")
     if not out:
@@ -125,6 +129,8 @@ def render_html(r: dict) -> str:
             return "<p>None.</p>"
         return "<ul>" + "".join(f"<li>{e(i['path'])} ({human(i['size'])})</li>" for i in items) + "</ul>"
 
+    left_rows = "".join(
+        f"<li>{e(x['reason'])}: {x['files']}. For example {e(', '.join(x['examples'][:5]))}</li>" for x in r.get("left_out", []))
     policy_rows = "".join(
         f"<tr><td>{e(p['rule'])}</td><td>{e(str(p['decision']))}</td><td>{p['files']}</td><td>{human(p['bytes'])}</td></tr>"
         for p in r["policy"])
@@ -159,6 +165,7 @@ target {e(str(job['target_type']))}. Generated {e(r['generated_at'])} (UTC).</p>
 <h2>Stale files</h2>{listing(r['stale']['sample'])}
 <h2>Large files</h2>{listing(r['large']['sample'])}
 <h2>Failed files</h2>{listing(r['failed_files'])}
+<h2>Not moved</h2>{f'<ul>{left_rows}</ul>' if left_rows else '<p>None.</p>'}
 </body></html>"""
 
 

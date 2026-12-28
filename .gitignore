@@ -36,4 +36,6 @@ __pycache__/
 
 # Kotlin engine build output
 engine/kotlin-engine/build/
+engine/kotlin-engine/android-app/build/
+engine/kotlin-engine/android-app/app/build/
 .gradle/

@@ -23,7 +23,7 @@ pytest
 ```
 
 Tests run against an in-memory MongoDB stand-in (`mongomock-motor`), so they need no database.
-They have not yet been run against a real MongoDB.
+Set `TEST_MONGO_URL=mongodb://localhost:27017` to run the same tests on a real one (each test uses its own throwaway database).
 
 ## Migration flow
 
@@ -47,6 +47,10 @@ They have not yet been run against a real MongoDB.
 | Amazon S3 | `POST /connections/s3/start` returns a CloudFormation template for a role in the customer's own account, limited to one bucket and trusting only this server's account with a per-connection external ID. The customer sends the RoleArn to `.../verify`. | `AWS_ACCOUNT_ID`, plus AWS credentials for this server's own identity (instance role or env) so it can call STS | No keys are shared. Temporary credentials (1 hour) are fetched for each run and never stored. |
 | SFTP, WebDAV | `POST /connections/server` with address and login | nothing | Login is checked first, then stored sealed. SFTP pins the server key on first use. Private/loopback addresses are refused unless `ALLOW_PRIVATE_HOSTS=1`. WebDAV needs https and buffers each upload in a temporary file. |
 | iCloud Drive | not possible from a server | | Apple has no sign-in for third parties. Planned: the phone/Mac app reads it on the device. |
+
+A scan lists everything it cannot move (Google Docs that are not converted, unreadable files, paths over 1,024 characters) as `left_out`, and the
+report repeats it. Access tokens are renewed during a run, reads are retried after a dropped connection, and a full destination stops the
+run with a message instead of waiting.
 
 Google Docs, Sheets and Slides can be converted to Word, Excel and PowerPoint during a move (`export_google_native` on scan and relay, off by default, experimental).
 

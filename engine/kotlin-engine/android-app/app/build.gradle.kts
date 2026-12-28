@@ -18,5 +18,6 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("org.bouncycastle:bcprov-jdk18on:1.87") // pairing on Android 12 and older, see MainActivity
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }

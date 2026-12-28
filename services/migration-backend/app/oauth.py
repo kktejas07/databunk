@@ -140,6 +140,12 @@ async def finish(db, state: str, code: str) -> dict:
         raise HTTPException(400, "The provider did not accept the sign-in.")
     if not tok.get("refresh_token"):
         raise HTTPException(400, "The provider gave no long-lived access. Remove Databunk from your account's connected apps and try again.")
+    if st["provider"] == "google_drive" and "scope" in tok:
+        # Google lets people untick single permissions and still signs them in. Without Drive access nothing here can work.
+        granted = set(tok["scope"].split())
+        full = PROVIDERS["google_drive"]["scopes"]["full"][0]
+        if full not in granted and not (st["access"] == "read" and PROVIDERS["google_drive"]["scopes"]["read"][0] in granted):
+            raise HTTPException(400, "Google Drive access was not ticked on Google's page. Connect again and tick the Google Drive box.")
     conn = {"_id": new_id(), "org_id": st["org_id"], "user_id": st["user_id"], "provider": st["provider"],
             "access": st["access"], "account": await _who(st["provider"], tok["access_token"]),
             "refresh_token": seal(tok["refresh_token"]), "status": "connected", "created_at": now().isoformat()}

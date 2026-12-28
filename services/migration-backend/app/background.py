@@ -75,10 +75,10 @@ async def _providers(db, run: dict, job: dict):
         conns.append(c)
     if conns[1]["access"] != "full":
         raise HTTPException(409, "The destination no longer has write access")
-    src = cloudcopy.make_provider(job["source_cloud_provider"], await cloudauth.credential(db, conns[0]))
+    src = cloudcopy.make_provider(job["source_cloud_provider"], await cloudauth.credential(db, conns[0]), cloudauth.renewer(db, conns[0]))
     if run.get("export_google_native") and hasattr(src, "export_native"):
         src.export_native = True
-    dst = cloudcopy.make_provider(job["cloud_provider"], await cloudauth.credential(db, conns[1]))
+    dst = cloudcopy.make_provider(job["cloud_provider"], await cloudauth.credential(db, conns[1]), cloudauth.renewer(db, conns[1]))
     return src, dst
 
 

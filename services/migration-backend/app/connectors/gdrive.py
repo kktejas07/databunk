@@ -5,7 +5,8 @@ Google-native files (Docs, Sheets, Slides) have no size or hash and cannot be do
 `export_native` is switched on (opt-in, UNVERIFIED), which converts them to .docx / .xlsx / .pptx (Google caps an export at 10 MB).
 An exported copy is a conversion, not the original, and Google may produce slightly different bytes on each export; the copier's
 size and checksum checks then fail that file loudly instead of passing it.
-Items with duplicate names in one folder collapse to one path in a manifest, so only the first is listed.
+Drive allows two items with one name in a folder, and "/" inside a name. Both get a usable path here ("a (2).txt", "A_B") and the
+file id travels with the listing (RemoteFile.ref), so the copy run reads exactly the file that was listed.
 """
 import httpx
 
@@ -37,7 +38,7 @@ class GoogleDrive:
         self._ids[""] = "root"
         self._sessions: dict[str, dict] = {}
         self.skipped_native = 0
-        self.skipped_duplicate = 0
+        self.skipped_names: list[str] = []
         self.export_native = False
         self._native: dict[str, tuple[str, str]] = {}      # exported path -> (file id, export mime type)
         self._cache: tuple[str, bytes] | None = None       # the one export held in memory, so chunked reads do not re-export
@@ -45,12 +46,37 @@ class GoogleDrive:
     async def _get(self, url, **kw):
         return check(await self._c.get(url, headers=self._h, **kw))
 
+    def use_ref(self, path: str, ref: str) -> None:
+        mime, _, fid = ref.rpartition("|")
+        if mime:
+            self._native[path] = (fid, mime)
+        else:
+            self._ids[path] = fid
+
+    def _skip_native(self, path: str) -> None:
+        self.skipped_native += 1
+        if len(self.skipped_names) < 20:
+            self.skipped_names.append(path)
+
     async def list_files(self):
         stack = [("", "root")]
+        seen: set[str] = set()
+
+        def unique(path: str) -> str:
+            head, _, name = path.rpartition("/")
+            stem, dot, ext = name.rpartition(".")
+            if not stem:
+                stem, dot, ext = name, "", ""
+            n, out = 1, path
+            while out in seen:
+                n += 1
+                out = f"{head}/{stem} ({n}){dot}{ext}" if head else f"{stem} ({n}){dot}{ext}"
+            seen.add(out)
+            return out
+
         while stack:
             prefix, folder = stack.pop()
             page = None
-            seen = set()
             while True:
                 params = {"q": f"'{folder}' in parents and trashed=false", "pageSize": 1000,
                           "fields": "nextPageToken,files(id,name,mimeType,size,sha256Checksum,modifiedTime,viewedByMeTime)"}
@@ -58,34 +84,29 @@ class GoogleDrive:
                     params["pageToken"] = page
                 data = (await self._get(f"{API}/files", params=params)).json()
                 for f in data.get("files", []):
-                    path = f"{prefix}{f['name']}"
-                    if path in seen:
-                        self.skipped_duplicate += 1
-                        continue
-                    seen.add(path)
+                    name = f["name"].replace("/", "_")
+                    path = prefix + (name if name.strip(". ") else "_")
                     if f["mimeType"] == FOLDER:
+                        path = unique(path)
                         self._ids[path] = f["id"]
                         stack.append((path + "/", f["id"]))
                     elif "size" not in f:
                         ext = EXPORTS.get(f["mimeType"])
                         if not (self.export_native and ext):
-                            self.skipped_native += 1
+                            self._skip_native(path)
                             continue
-                        epath = path + ext[0]
-                        if epath in seen:
-                            self.skipped_duplicate += 1
-                            continue
-                        seen.add(epath)
+                        epath = unique(path + ext[0])
                         self._native[epath] = (f["id"], ext[1])
                         try:
                             blob = await self._export(epath)
                         except ProviderError:
-                            self.skipped_native += 1       # too large to export, or no permission
+                            self._skip_native(path)        # too large to export, or no permission
                             continue
-                        yield RemoteFile(epath, len(blob), None, f.get("modifiedTime"), ext[1], f.get("viewedByMeTime"))
+                        yield RemoteFile(epath, len(blob), None, f.get("modifiedTime"), ext[1], f.get("viewedByMeTime"), f"{ext[1]}|{f['id']}")
                     else:
+                        path = unique(path)
                         self._ids[path] = f["id"]
-                        yield RemoteFile(path, int(f["size"]), f.get("sha256Checksum"), f.get("modifiedTime"), f["mimeType"], f.get("viewedByMeTime"))
+                        yield RemoteFile(path, int(f["size"]), f.get("sha256Checksum"), f.get("modifiedTime"), f["mimeType"], f.get("viewedByMeTime"), f["id"])
                 page = data.get("nextPageToken")
                 if not page:
                     break

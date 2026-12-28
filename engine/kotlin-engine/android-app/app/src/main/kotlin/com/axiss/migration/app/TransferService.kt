@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import com.axiss.migration.engine.*
 import com.axiss.migration.engine.jvm.*
@@ -29,7 +30,7 @@ class TransferService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("transfer", "Transfers", NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, "transfer").setContentTitle("Migrating files").setSmallIcon(android.R.drawable.stat_sys_download).build()
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(1, n)
 
         val role = i.getStringExtra("role")!!          // "send" or "receive"
         val control = client ?: run { status.value = "Please sign in again"; stopSelf(); return START_NOT_STICKY }

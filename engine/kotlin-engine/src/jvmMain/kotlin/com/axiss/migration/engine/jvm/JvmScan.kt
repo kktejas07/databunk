@@ -7,19 +7,26 @@ import com.axiss.migration.engine.toHex
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
-import java.nio.file.LinkOption
+import java.nio.file.FileVisitResult
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 
 class JvmFileLister(private val root: File) : FileLister {
     override fun list(): Sequence<ListedFile> {
         val base = root.canonicalFile.toPath()
-        return Files.walk(base).iterator().asSequence().mapNotNull { p ->
-            try {
-                val a = Files.readAttributes(p, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-                if (!a.isRegularFile) null // skips folders and symlinks
-                else ListedFile("/" + base.relativize(p).joinToString("/"), a.size(), a.lastModifiedTime().toMillis(), a.lastAccessTime().toMillis())
-            } catch (e: IOException) { null }
-        }.sortedBy { it.path }
+        val found = mutableListOf<ListedFile>()
+        // Not Files.walk: that stops the whole scan at the first folder it may not open, and Android always has some (Android/data).
+        Files.walkFileTree(base, object : SimpleFileVisitor<Path>() {
+            override fun visitFile(p: Path, a: BasicFileAttributes): FileVisitResult {
+                if (a.isRegularFile) // links are not followed, so a link is not a regular file here
+                    found += ListedFile("/" + base.relativize(p).joinToString("/"), a.size(), a.lastModifiedTime().toMillis(), a.lastAccessTime().toMillis())
+                return FileVisitResult.CONTINUE
+            }
+            override fun visitFileFailed(p: Path, e: IOException) = if (p == base) throw e else FileVisitResult.CONTINUE
+            override fun postVisitDirectory(p: Path, e: IOException?) = FileVisitResult.CONTINUE
+        })
+        return found.sortedBy { it.path }.asSequence()
     }
 }
 

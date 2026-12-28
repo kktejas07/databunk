@@ -33,6 +33,19 @@ def assume_role(role_arn: str, external_id: str, region: str) -> dict:
     return {"access_key": c["AccessKeyId"], "secret_key": c["SecretAccessKey"], "token": c["SessionToken"], "region": region}
 
 
+def renewer(db, conn: dict):
+    """For a run that outlives one access token. Reads the connection again, because Microsoft replaces the refresh token each time."""
+    if conn.get("kind", "oauth") != "oauth":
+        return None
+
+    async def renew() -> str:
+        current = await db.cloud_connections.find_one({"_id": conn["_id"], "org_id": conn["org_id"]})
+        if not current:
+            raise HTTPException(409, "A connected account was removed, so the copy stopped. Reconnect it and continue.")
+        return await credential(db, current)
+    return renew
+
+
 async def credential(db, conn: dict) -> str:
     kind = conn.get("kind", "oauth")
     if kind != "oauth" and conn.get("status") != "connected":

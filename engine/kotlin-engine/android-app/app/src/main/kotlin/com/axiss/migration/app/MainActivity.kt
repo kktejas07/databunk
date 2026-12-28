@@ -17,6 +17,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.axiss.migration.engine.*
 import com.axiss.migration.engine.jvm.*
@@ -24,13 +25,22 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.io.File
+import java.security.Security
 import java.util.Base64
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        addPairingCryptoForOlderAndroid()
         setContent { MaterialTheme { FlowScreen { startForegroundService(it) } } }
     }
+}
+
+/** Android has the pairing key exchange (X25519) built in only from version 13, and the old phone is often older than that. */
+private fun addPairingCryptoForOlderAndroid() {
+    if (Build.VERSION.SDK_INT >= 33) return
+    Security.removeProvider("BC") // Android's own cut-down copy has the same name and lacks X25519
+    Security.addProvider(org.bouncycastle.jce.provider.BouncyCastleProvider()) // last in line, so everything else is unchanged
 }
 
 private enum class Step { SIGN_IN, ROLE, PAIR_SOURCE, PAIR_TARGET, CONFIRM, WAIT_JOB, REVIEW, TRANSFER }
@@ -63,13 +73,13 @@ fun FlowScreen(startService: (Intent) -> Unit) {
     fun fail(e: Exception) { message = e.message ?: e.javaClass.simpleName }
     fun launch(block: suspend () -> Unit) { scope.launch { try { block() } catch (e: Exception) { fail(e) } } }
 
-    Column(Modifier.padding(16.dp).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.safeDrawingPadding().padding(16.dp).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Data migration", style = MaterialTheme.typography.headlineSmall)
         when (step) {
             Step.SIGN_IN -> {
                 OutlinedTextField(api, { api = it }, label = { Text("Backend API URL") }, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(email, { email = it }, label = { Text("Email") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(password, { password = it }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(password, { password = it }, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
                 Button(onClick = {
                     launch {
                         val c = HttpControlPlane(api); c.login(email, password)
@@ -113,9 +123,8 @@ fun FlowScreen(startService: (Intent) -> Unit) {
             Step.REVIEW -> { // old phone: scan, then show what will happen before anything is sent
                 Button(onClick = {
                     perms.launch(buildList {
-                        add(Manifest.permission.POST_NOTIFICATIONS)
-                        if (Build.VERSION.SDK_INT >= 33) { add(Manifest.permission.NEARBY_WIFI_DEVICES); add(Manifest.permission.READ_MEDIA_IMAGES); add(Manifest.permission.READ_MEDIA_VIDEO) }
-                        else { add(Manifest.permission.ACCESS_FINE_LOCATION); add(Manifest.permission.READ_EXTERNAL_STORAGE) }
+                        if (Build.VERSION.SDK_INT >= 33) { add(Manifest.permission.POST_NOTIFICATIONS); add(Manifest.permission.NEARBY_WIFI_DEVICES); add(Manifest.permission.READ_MEDIA_IMAGES); add(Manifest.permission.READ_MEDIA_VIDEO) }
+                        else { add(Manifest.permission.ACCESS_COARSE_LOCATION); add(Manifest.permission.ACCESS_FINE_LOCATION); add(Manifest.permission.READ_EXTERNAL_STORAGE) }
                     }.toTypedArray())
                 }) { Text("Grant permissions") }
                 if (jobId.isEmpty()) Button(onClick = {
