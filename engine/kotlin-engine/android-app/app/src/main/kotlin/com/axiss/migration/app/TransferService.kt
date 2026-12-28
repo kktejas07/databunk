@@ -17,7 +17,11 @@ import java.util.Base64
 /** Runs a transfer in the foreground so Android does not stop it. Android 15 limits dataSync services to about 6 hours in 24, so the job must be able to resume. */
 class TransferService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    companion object { val status = kotlinx.coroutines.flow.MutableStateFlow("Idle") }
+    companion object {
+        val status = kotlinx.coroutines.flow.MutableStateFlow("Idle")
+        /** The signed-in client, shared with the screens so there is one sign-in to renew. Not passed through the Intent. */
+        @Volatile var client: HttpControlPlane? = null
+    }
 
     override fun onBind(i: Intent?): IBinder? = null
 
@@ -28,7 +32,7 @@ class TransferService : Service() {
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
 
         val role = i.getStringExtra("role")!!          // "send" or "receive"
-        val control = HttpControlPlane(i.getStringExtra("api")!!, i.getStringExtra("token")!!)
+        val control = client ?: run { status.value = "Please sign in again"; stopSelf(); return START_NOT_STICKY }
         val job = i.getStringExtra("job")!!
         val chunk = i.getIntExtra("chunk", 8 * 1024 * 1024)
         val crypto = AesGcmChunkCrypto(Base64.getDecoder().decode(i.getStringExtra("key")!!))

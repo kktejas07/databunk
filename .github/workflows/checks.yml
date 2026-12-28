@@ -1,0 +1,86 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - run: pip install -r requirements.txt
+        working-directory: services/migration-backend
+      - run: python -m pytest -q
+        working-directory: services/migration-backend
+
+  app:
+    name: App type check, pairing vectors, web build
+    runs-on: ubuntu-latest
+    defaults:
+      run: { working-directory: apps/app }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run check:pairing
+      - run: npm run export:web
+        env: { EXPO_PUBLIC_API_URL: 'http://localhost:8000' }
+
+  engine:
+    name: Transfer engine tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - run: |
+          curl -sSfLO https://services.gradle.org/distributions/gradle-8.14.3-bin.zip
+          unzip -q gradle-8.14.3-bin.zip -d "$RUNNER_TEMP"
+      - run: GRADLE_LIB="$RUNNER_TEMP/gradle-8.14.3/lib" bash engine/kotlin-engine/tools/test.sh
+
+  android:
+    name: Android app builds
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.14.3' }
+      - run: gradle :app:assembleDebug --no-daemon
+        working-directory: engine/kotlin-engine/android-app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: databunk-debug-apk
+          path: engine/kotlin-engine/android-app/app/build/outputs/apk/debug/*.apk
+
+  server:
+    name: Server starts in Docker with a real MongoDB
+    runs-on: ubuntu-latest
+    defaults:
+      run: { working-directory: services/migration-backend }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Throwaway settings for this run only
+        run: |
+          {
+            echo "MONGO_PASSWORD=$(openssl rand -hex 16)"
+            echo "JWT_SECRET=$(openssl rand -hex 32)"
+            echo "TOKEN_ENC_KEY=$(openssl rand -base64 32 | tr '+/' '-_')"
+            echo "OAUTH_REDIRECT_BASE=http://localhost:8000"
+          } > .env
+          docker network create dokploy-network
+      - run: docker compose up -d --build --wait --wait-timeout 180
+      - run: docker compose exec -T backend python - first < smoke/smoke_live.py
+      - run: docker compose restart backend && docker compose up -d --wait --wait-timeout 120
+      - run: docker compose exec -T backend python - again < smoke/smoke_live.py
+      - if: failure()
+        run: docker compose logs --tail 200

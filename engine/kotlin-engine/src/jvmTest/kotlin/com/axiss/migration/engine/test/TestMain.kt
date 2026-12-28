@@ -8,6 +8,7 @@ fun main() {
     registerScan()
     registerPairing()
     registerIncomingJob()
+    registerLongTransfer()
     var failed = 0
     for ((name, body) in tests) {
         try {

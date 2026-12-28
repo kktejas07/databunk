@@ -714,3 +714,21 @@ async def test_a2a_rate_limit(client):
     finally:
         agent.RATE_LIMIT = 20
     assert states == ["completed", "completed", "failed"]
+
+
+async def test_receiver_publishes_its_address_and_the_sender_reads_it(client):
+    token, _ = await register(client)
+    old, new = await add_device(client, token, "Old"), await add_device(client, token, "New")
+    await pair(client, token, old, new)
+    job = await make_job(client, token, old, new)
+    url = f"/api/jobs/{job}/receiver"
+    assert (await client.post(url, headers=auth(token), json={"host": "192.168.1.20"})).status_code == 409   # not approved yet
+    await upload(client, token, job, [file_entry("a.txt", 10)])
+    assert (await client.post(f"/api/jobs/{job}/analyze", headers=auth(token))).status_code == 200
+    assert (await client.post(f"/api/jobs/{job}/approve", headers=auth(token))).status_code == 200
+    for bad in ("8.8.8.8", "127.0.0.1", "0.0.0.0", "169.254.1.1", "fd00::1", "example.com"):
+        assert (await client.post(url, headers=auth(token), json={"host": bad})).status_code == 400, bad
+    assert (await client.post(url, headers=auth(token), json={"host": "192.168.1.20"})).status_code == 200
+    assert (await client.get(f"/api/jobs/{job}", headers=auth(token))).json()["receiver_host"] == "192.168.1.20"
+    other, _ = await register(client, "b@b.test", "B")
+    assert (await client.post(url, headers=auth(other), json={"host": "192.168.1.9"})).status_code == 404

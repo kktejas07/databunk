@@ -2,6 +2,8 @@ package com.axiss.migration.app
 
 // UNVERIFIED on Android. Same logic as the JVM test client that passed end to end, but using HttpURLConnection + org.json.
 import com.axiss.migration.engine.*
+import com.axiss.migration.engine.jvm.TokenSession
+import com.axiss.migration.engine.jvm.Tokens
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -9,24 +11,34 @@ import java.net.URL
 
 class ShareResult(val link: String, val pin: String?, val expiresAt: String)
 
-class HttpControlPlane(private val base: String, private var token: String) : ControlPlane, ManifestApi, PairingApi {
+class HttpControlPlane(private val base: String) : ControlPlane, ManifestApi, PairingApi {
+    private var session: TokenSession? = null
+
     private fun call(method: String, path: String, body: String? = null, auth: Boolean = true): JSONObject = JSONObject(callText(method, path, body, auth))
 
     private fun callText(method: String, path: String, body: String? = null, auth: Boolean = true): String {
+        val signedIn = if (auth) session ?: throw ControlPlaneException("please sign in") else null
+        val used = signedIn?.access()
+        var reply = send(method, path, body, used)
+        // The access token expires after 30 minutes, long before a big transfer is done: renew and try once more.
+        if (reply.first == 401 && used != null) reply = send(method, path, body, signedIn!!.renewAfter(used))
+        if (reply.first !in 200..299) throw ControlPlaneException("backend said ${reply.first}")
+        return reply.second
+    }
+
+    private fun send(method: String, path: String, body: String?, token: String?): Pair<Int, String> {
         val c = URL("$base$path").openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
             c.connectTimeout = 10_000; c.readTimeout = 30_000
-            if (auth) c.setRequestProperty("Authorization", "Bearer $token")
+            if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
             if (body != null) {
                 c.doOutput = true
                 c.setRequestProperty("Content-Type", "application/json")
                 c.outputStream.use { it.write(body.toByteArray()) }
             }
             val code = c.responseCode
-            val text = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
-            if (code !in 200..299) throw ControlPlaneException("backend said $code")
-            return text
+            return code to (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
         } catch (e: IOException) {
             throw ControlPlaneException("backend unreachable", e)
         } finally { c.disconnect() }
@@ -73,10 +85,16 @@ class HttpControlPlane(private val base: String, private var token: String) : Co
     }
 
     // ---- account, device and job steps used by the app screens (UNVERIFIED) ----
-    fun currentToken() = token
     fun login(email: String, password: String) {
-        token = call("POST", "/auth/login", JSONObject().put("email", email).put("password", password).toString(), auth = false).getString("access_token")
+        val j = call("POST", "/auth/login", JSONObject().put("email", email).put("password", password).toString(), auth = false)
+        session = TokenSession(Tokens(j.getString("access_token"), j.getString("refresh_token"))) { refresh ->
+            val r = call("POST", "/auth/refresh", JSONObject().put("refresh_token", refresh).toString(), auth = false)
+            Tokens(r.getString("access_token"), r.getString("refresh_token"))
+        }
     }
+    /** The new phone says where it is listening, and the old phone reads it, so nobody types an address. */
+    fun publishReceiverAddress(jobId: String, host: String) { call("POST", "/jobs/$jobId/receiver", JSONObject().put("host", host).toString()) }
+    fun receiverAddress(jobId: String): String? = call("GET", "/jobs/$jobId").let { if (it.isNull("receiver_host")) null else it.optString("receiver_host").ifEmpty { null } }
     fun registerDevice(name: String, freeBytes: Long, totalBytes: Long): String =
         call("POST", "/devices", JSONObject().put("name", name).put("platform", "android").put("storage_total", totalBytes).put("storage_free", freeBytes).toString()).getString("id")
     fun createJob(sourceDevice: String, targetDevice: String): String =

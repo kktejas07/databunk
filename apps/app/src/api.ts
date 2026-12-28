@@ -53,18 +53,28 @@ async function readError(r: Response): Promise<ApiError> {
   return new ApiError(r.status, msg);
 }
 
+let renewing: Promise<string> | null = null;
+
+/** Several requests can be refused at once, but a refresh token works only once: they all wait for the same renewal. */
+function renewTokens(refused: string): Promise<string> {
+  renewing ??= (async () => {
+    const t = await loadTokens();
+    if (t && t.access !== refused) return t.access;          // another request already renewed
+    const rr = t && await raw('/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: t.refresh }) });
+    if (!rr || !rr.ok) { await clearTokens(); onSignedOut(); throw new ApiError(401, 'Please sign in again'); }
+    const n = await rr.json();
+    await saveTokens({ access: n.access_token, refresh: n.refresh_token });
+    return n.access_token as string;
+  })().finally(() => { renewing = null; });
+  return renewing;
+}
+
 /** Calls the API with the saved access token. A refresh token works once, so a refresh replaces both tokens. */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const t = await loadTokens();
   if (!t) { onSignedOut(); throw new ApiError(401, 'Please sign in'); }
   let r = await raw(path, init, t.access);
-  if (r.status === 401) {
-    const rr = await raw('/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: t.refresh }) });
-    if (!rr.ok) { await clearTokens(); onSignedOut(); throw new ApiError(401, 'Please sign in again'); }
-    const n = await rr.json();
-    await saveTokens({ access: n.access_token, refresh: n.refresh_token });
-    r = await raw(path, init, n.access_token);
-  }
+  if (r.status === 401) r = await raw(path, init, await renewTokens(t.access));
   if (!r.ok) throw await readError(r);
   return r.json() as Promise<T>;
 }
