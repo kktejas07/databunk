@@ -17,6 +17,7 @@ class Account(DriveSim):
     def __init__(self, name):
         super().__init__()
         self.name, self.serial, self.left, self.life = name, 0, 0, 10**9
+        self.signed_out = False
         self.no_checksum, self.full, self.drop, self.scope = set(), False, 0, "https://www.googleapis.com/auth/drive"
 
     def new_token(self):
@@ -59,8 +60,11 @@ def google(monkeypatch):
         if url.endswith("/token"):
             form = {k: v[0] for k, v in parse_qs(req.content.decode()).items()}
             a = accounts[form.get("code") or form["refresh_token"].removeprefix("RT-")]
+            if a.signed_out and "code" not in form:
+                return httpx.Response(400, json={"error": "invalid_grant"})
+            a.signed_out = False
             return httpx.Response(200, json={"access_token": a.new_token(), "refresh_token": f"RT-{a.name}", "scope": a.scope})
-        return httpx.Response(200, json={"user": {"emailAddress": "someone@example.test"}})
+        return httpx.Response(200, json={"user": {"emailAddress": req.headers["authorization"].split("-")[1] + "@example.test"}})
 
     configure(monkeypatch, FakeGoogle())
     monkeypatch.setattr("app.oauth.http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(token)))
@@ -192,6 +196,26 @@ async def test_full_destination_stops_with_a_reason_and_can_be_continued(client,
     s = await copy()
     assert s["status"] == "failed" and "full" in s["error"] and s["failed"] == 0
     dst.full = False
+    assert (await copy())["status"] == "done" and dst.tree() == src.tree()
+
+
+async def test_weekly_sign_in_expiry_stops_the_move_and_connecting_again_continues_it(client, google):
+    src, dst = google["src"], google["dst"]
+    for i in range(6):
+        src.add(f"f{i}.txt", data=b"x%d" % i)
+    _, copy, _ = await plan(client)
+    src.life, src.left, src.signed_out = 3, 3, True          # Google ends the sign-in part-way
+    owner = (await client.post("/api/auth/login", json={"email": "owner@acme.test", "password": "correct-horse-battery"})).json()["access_token"]
+
+    async def connections():
+        return {c["_id"]: c["status"] for c in (await client.get("/api/connections", headers=auth(owner))).json()}
+    before = await connections()
+    with pytest.raises(AssertionError, match="connected again"):
+        await copy()
+    assert sorted((await connections()).values()) == ["connected", "needs_reconnect"]
+    src.life = 10**9
+    assert (await connect(client, owner, "src", "read")).status_code == 200
+    assert await connections() == before                     # the same two connections, both working
     assert (await copy())["status"] == "done" and dst.tree() == src.tree()
 
 

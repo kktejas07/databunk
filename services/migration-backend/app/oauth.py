@@ -149,6 +149,13 @@ async def finish(db, state: str, code: str) -> dict:
     conn = {"_id": new_id(), "org_id": st["org_id"], "user_id": st["user_id"], "provider": st["provider"],
             "access": st["access"], "account": await _who(st["provider"], tok["access_token"]),
             "refresh_token": seal(tok["refresh_token"]), "status": "connected", "created_at": now().isoformat()}
+    # Signing in again to the same account renews that connection, so a move that stopped when the sign-in expired can be continued.
+    # (Google ends every sign-in after 7 days while the project is in Testing.)
+    old = conn["account"] and await db.cloud_connections.find_one_and_update(
+        {"org_id": conn["org_id"], "provider": conn["provider"], "access": conn["access"], "account": conn["account"]},
+        {"$set": {k: conn[k] for k in ("refresh_token", "status", "user_id")}})
+    if old:
+        return {**conn, "_id": old["_id"]}
     await db.cloud_connections.insert_one(conn)
     return conn
 

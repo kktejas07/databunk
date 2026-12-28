@@ -35,7 +35,7 @@ The app people sign in to is a second service:
 ## 3. Google (Drive and sign-in with Google)
 1. Google Cloud Console > create or pick a project > **APIs & Services** > enable **Google Drive API**.
 2. **OAuth consent screen**: app name, support email, your email as developer. While in Testing, add every person who will try it under **Test users**. Two things to know while in Testing:
-   - At most 100 test users, and each Drive connection **stops after 7 days** and has to be connected again. That is Google's rule, not a fault.
+   - At most 100 test users, and each Drive connection **stops after 7 days** and has to be connected again (same account, same access; do not press Disconnect, so stopped moves can continue). That is Google's rule, not a fault.
    - Leaving Testing needs Google's review. Both the read-only and the full Drive permission are **restricted** scopes (Google's strictest level), and because files pass through our server Google also asks for a security assessment by an outside assessor, repeated every 12 months. Google says the review "can potentially take several weeks". See [Restricted scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification).
 3. **Credentials** > Create > **OAuth client ID** > type **Web application**.
 4. **Authorised redirect URIs**, add both:
