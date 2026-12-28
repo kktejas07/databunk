@@ -10,6 +10,10 @@ jobs:
   backend:
     name: Backend tests
     runs-on: ubuntu-latest
+    services:
+      mongo:
+        image: mongo:7
+        ports: ['27017:27017']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,6 +22,10 @@ jobs:
         working-directory: services/migration-backend
       - run: python -m pytest -q
         working-directory: services/migration-backend
+      - name: The same tests on a real MongoDB
+        run: python -m pytest -q
+        working-directory: services/migration-backend
+        env: { TEST_MONGO_URL: 'mongodb://localhost:27017' }
 
   app:
     name: App type check, pairing vectors, web build
@@ -33,6 +41,11 @@ jobs:
       - run: npm run check:pairing
       - run: npm run export:web
         env: { EXPO_PUBLIC_API_URL: 'http://localhost:8000' }
+      - name: The web app's Docker image builds and serves
+        run: |
+          docker build -t databunk-web --build-arg EXPO_PUBLIC_API_URL=http://localhost:8000 .
+          docker run -d --name web -p 8081:80 databunk-web
+          curl -sSf --retry 10 --retry-connrefused --retry-all-errors http://localhost:8081/ | grep -q '<div id="root">'
 
   engine:
     name: Transfer engine tests
@@ -55,7 +68,7 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.14.3' }
-      - run: gradle :app:assembleDebug --no-daemon
+      - run: gradle :app:assembleDebug :app:lintDebug --no-daemon
         working-directory: engine/kotlin-engine/android-app
       - uses: actions/upload-artifact@v4
         with:

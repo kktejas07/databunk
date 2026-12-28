@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import {
-  BgRun, Connection, Layout, Plan, Progress, Report, analyzeJob, approveJob, backgroundStatus, cancelBackground, createMoveJob, jobProgress, listConnections,
+  BgRun, Connection, Layout, LeftOut, Plan, Progress, Report, analyzeJob, approveJob, backgroundStatus, cancelBackground, createMoveJob, jobProgress, listConnections,
   needsHashing, previewLayout, readReport, saveLayout, scanJob, startBackground, startJob,
 } from '../api';
 import { bytes, count, providerName } from '../format';
@@ -20,6 +20,22 @@ const IDLE = [{ label: 'Move everything', days: 0 }, { label: 'Skip unused 1 yea
 type Stage = 'setup' | 'preparing' | 'plan' | 'moving' | 'done';
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 
+function LeftOutCard({ rows }: { rows: LeftOut[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <Card>
+      <Body style={{ fontWeight: '700' }}>Cannot be moved</Body>
+      {rows.map((r) => (
+        <View key={r.reason} style={{ gap: 2 }}>
+          <Row left={<Body muted>{r.reason}</Body>} right={<Body style={{ fontWeight: '700' }}>{count(r.files)}</Body>} />
+          <Body muted style={{ fontSize: 13 }}>{r.examples.slice(0, 5).join(', ')}{r.files > Math.min(5, r.examples.length) ? ', and more' : ''}</Body>
+        </View>
+      ))}
+      <Body muted style={{ fontSize: 13 }}>These stay in the source only. Keep it until you have dealt with them.</Body>
+    </Card>
+  );
+}
+
 export function MoveScreen({ source, onBack }: { source: Connection; onBack: () => void }) {
   const [stage, setStage] = useState<Stage>('setup');
   const [targets, setTargets] = useState<Connection[]>([]);
@@ -29,6 +45,7 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
   const [jobId, setJobId] = useState<string | null>(null);
   const [plan, setPlan] = useState<Plan | null>(null);
   const [clashes, setClashes] = useState(0);
+  const [leftOut, setLeftOut] = useState<LeftOut[]>([]);
   const [progress, setProgress] = useState<Progress | null>(null);
   const [bg, setBg] = useState<BgRun | null>(null);
   const [report, setReport] = useState<Report | null>(null);
@@ -51,7 +68,7 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
     try {
       const { id } = await createMoveJob(source, target);
       setJobId(id);
-      await scanJob(id, source, exportGoogle);
+      setLeftOut((await scanJob(id, source, exportGoogle)).left_out ?? []);
       const p = await analyzeJob(id, idle || null);
       const saved = await saveLayout(id, layout);   // the plan is not approved yet, so nothing moves
       setClashes(saved.renamed_to_avoid_clash);
@@ -166,6 +183,7 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
             <Row left={<Body muted>Blocked by policy</Body>} right={<Body style={{ fontWeight: '700' }}>{count(plan.summary.block?.files ?? 0)}</Body>} />
             <Row left={<Body muted>Renamed to avoid a name clash</Body>} right={<Body style={{ fontWeight: '700' }}>{count(clashes)}</Body>} />
           </Card>
+          <LeftOutCard rows={leftOut} />
           {plan.preflight.map((i) => <Body key={i.code} style={{ color: i.blocking ? colors.danger : colors.muted }}>{i.message}</Body>)}
           <Body muted style={{ fontSize: 13 }}>File contents pass through the Databunk server while they are copied. They are not stored there, and each file is checked by SHA-256 after it arrives.</Body>
           <Button label={`Approve and move ${count(transfer.files)} files`} onPress={move} busy={busy} disabled={!!blockedIssue || transfer.files === 0} />
@@ -209,6 +227,7 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
               {report.failed_files.slice(0, 10).map((f) => <Row key={f.path} left={<><Body style={{ fontWeight: '600' }}>{f.path}</Body><Body muted style={{ fontSize: 13 }}>{f.reason}</Body></>} />)}
             </Card>
           )}
+          <LeftOutCard rows={report.left_out ?? []} />
           {report.recommendations.length > 0 && (
             <Card>
               <Body style={{ fontWeight: '700' }}>What to do next</Body>

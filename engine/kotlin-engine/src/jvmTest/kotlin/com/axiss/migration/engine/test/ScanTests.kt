@@ -40,6 +40,16 @@ fun registerScan() {
         } finally { root.deleteRecursively(); outside.deleteRecursively() }
     }
 
+    test("scan: a folder that may not be opened (Android always has some) does not stop the scan") {
+        val root = Files.createTempDirectory("scan-locked").toFile()
+        val locked = File(root, "Android/data").apply { mkdirs() }
+        try {
+            File(root, "a.txt").writeText("a"); File(root, "z.txt").writeText("z")
+            locked.setReadable(false, false); locked.setExecutable(false, false)
+            checkEquals(listOf("/a.txt", "/z.txt"), JvmFileLister(root).list().map { it.path }.toList(), "files found") // as root nothing is locked
+        } finally { locked.setReadable(true); locked.setExecutable(true); root.deleteRecursively() }
+    }
+
     test("scan: an empty folder still sends one final empty batch") {
         val root = Files.createTempDirectory("scan-empty").toFile()
         try {

@@ -1,14 +1,19 @@
 import hashlib
+import os
 from types import SimpleNamespace
 
 import httpx
 import pytest_asyncio
 from mongomock_motor import AsyncMongoMockClient
+from motor.motor_asyncio import AsyncIOMotorClient
 
 from app import db as dbmod
 from app.main import app
 from app.routers import assistant
+from app.security import new_id
 
+# Set this to a throwaway MongoDB to run the same tests on the real thing. Each test gets its own database, dropped afterwards.
+REAL_MONGO = os.getenv("TEST_MONGO_URL")
 MB = 1024 * 1024
 
 
@@ -30,14 +35,20 @@ def sha(text: str) -> str:
 
 @pytest_asyncio.fixture
 async def client():
-    database = AsyncMongoMockClient()["test"]
+    real = AsyncIOMotorClient(REAL_MONGO) if REAL_MONGO else None
+    database = real[f"databunk_test_{new_id()}"] if real else AsyncMongoMockClient()["test"]
     dbmod.state.db = database
     await dbmod.ensure_indexes(database)
     assistant.client_factory = lambda: None
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
         c.database = database
-        yield c
+        try:
+            yield c
+        finally:
+            if real:
+                await real.drop_database(database.name)
+                real.close()
 
 
 def auth(token: str) -> dict:

@@ -140,9 +140,22 @@ async def finish(db, state: str, code: str) -> dict:
         raise HTTPException(400, "The provider did not accept the sign-in.")
     if not tok.get("refresh_token"):
         raise HTTPException(400, "The provider gave no long-lived access. Remove Databunk from your account's connected apps and try again.")
+    if st["provider"] == "google_drive" and "scope" in tok:
+        # Google lets people untick single permissions and still signs them in. Without Drive access nothing here can work.
+        granted = set(tok["scope"].split())
+        full = PROVIDERS["google_drive"]["scopes"]["full"][0]
+        if full not in granted and not (st["access"] == "read" and PROVIDERS["google_drive"]["scopes"]["read"][0] in granted):
+            raise HTTPException(400, "Google Drive access was not ticked on Google's page. Connect again and tick the Google Drive box.")
     conn = {"_id": new_id(), "org_id": st["org_id"], "user_id": st["user_id"], "provider": st["provider"],
             "access": st["access"], "account": await _who(st["provider"], tok["access_token"]),
             "refresh_token": seal(tok["refresh_token"]), "status": "connected", "created_at": now().isoformat()}
+    # Signing in again to the same account renews that connection, so a move that stopped when the sign-in expired can be continued.
+    # (Google ends every sign-in after 7 days while the project is in Testing.)
+    old = conn["account"] and await db.cloud_connections.find_one_and_update(
+        {"org_id": conn["org_id"], "provider": conn["provider"], "access": conn["access"], "account": conn["account"]},
+        {"$set": {k: conn[k] for k in ("refresh_token", "status", "user_id")}})
+    if old:
+        return {**conn, "_id": old["_id"]}
     await db.cloud_connections.insert_one(conn)
     return conn
 

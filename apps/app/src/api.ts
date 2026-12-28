@@ -125,6 +125,8 @@ export type Plan = {
   summary: { scanned: Bucket; transfer?: Bucket; skip?: Bucket; block?: Bucket; pending_approval?: Bucket; idle_skipped: number; duplicates: number; junk: number };
   preflight: { code: string; blocking: boolean; message: string }[];
 };
+/** Things in the source that cannot be moved, such as Google Docs that are not converted. */
+export type LeftOut = { reason: string; files: number; examples: string[] };
 export type LayoutPreview = { layout: Layout; files: number; renamed_to_avoid_clash: number; folders: unknown };
 export type Progress = { pending: Bucket; verified: Bucket; failed: Bucket; percent: number; status: string };
 export type RelayResult = { verified: number; failed: number; remaining: number; paused_for_quota: boolean; retry_after_seconds: number | null };
@@ -132,6 +134,7 @@ export type Report = {
   totals: Record<string, Bucket>;
   recommendations: string[];
   failed_files: { path: string; size: number; reason: string }[];
+  left_out?: LeftOut[];
   verification: { verified_files: number; hash_mismatches: number };
   audit: { ok: boolean; head?: string; entries?: number };
 };
@@ -140,10 +143,11 @@ const post = <T,>(path: string, body?: object) => api<T>(path, { method: 'POST',
 
 export const createMoveJob = (from: Connection, to: Connection) =>
   post<{ id: string }>('/jobs', { source_type: 'cloud', source_cloud_provider: from.provider, target_type: 'cloud', cloud_provider: to.provider, transport: 'cloud' });
-// Google Drive and OneDrive report a checksum for every file. The others do not, so the server reads each file once to make one.
+// Google Drive and OneDrive report a checksum for nearly every file. The others report none, so planning reads every file once.
 export const needsHashing = (p: Connection['provider']) => p !== 'google_drive' && p !== 'onedrive';
 export const scanJob = (id: string, from: Connection, exportGoogle = false) =>
-  post<{ files?: number }>(`/jobs/${id}/cloud/scan`, { source_connection_id: from._id, hash_missing: needsHashing(from.provider), export_google_native: exportGoogle });
+  // Always make a checksum where the provider has none. Otherwise those files (and converted Google Docs) would be left behind.
+  post<{ files?: number; left_out?: LeftOut[] }>(`/jobs/${id}/cloud/scan`, { source_connection_id: from._id, hash_missing: true, export_google_native: exportGoogle });
 export const analyzeJob = (id: string, skip_idle_days: number | null) => post<Plan>(`/jobs/${id}/analyze`, skip_idle_days ? { skip_idle_days } : {});
 export const previewLayout = (id: string, layout: Layout) => post<LayoutPreview>(`/jobs/${id}/organize`, { layout, preview: true });
 export const saveLayout = (id: string, layout: Layout) => post<LayoutPreview>(`/jobs/${id}/organize`, { layout, preview: false });

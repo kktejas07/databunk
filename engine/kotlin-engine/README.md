@@ -27,6 +27,7 @@ Update: plan review screen now lists counts per decision/flag with example files
 
 Update: after a transfer the old phone can finish the job and share the audit report: 1/7/30-day link, PIN on by default (server-generated 8 digits, shown once, link locks after 5 wrong tries); only the link goes into the Android share sheet, the PIN stays on screen. UNVERIFIED on Android; the backend side is tested (29 tests).
 
+Update: the Android app builds and passes Android lint. Fixed by reading and lint, still not run on a phone: pairing on Android 12 and older (BouncyCastle), the scan stopping at `Android/data`, a crash starting the transfer on Android 8 and 9, losing the pairing when the phone is turned, and buttons under the status bar on Android 15. First phone test: `services/migration-backend/GO_LIVE.md`, section 6.
 
 iOS: see `ios/README.md`. Swift package and tests written but never compiled; the protocol is verified by shared test vectors (`ios/TestVectors`, `verify_vectors.py` passes 21/21 using an independent Python implementation). `SessionKeyPair.fromRawPrivateKey` and `SPKI_X25519_PREFIX` were added to the Kotlin engine for this.
 

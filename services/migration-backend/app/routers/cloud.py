@@ -35,6 +35,13 @@ async def _token(user: dict, provider: str, token: str | None, connection_id: st
     return await cloudauth.credential(db, conn)
 
 
+async def _provider(user: dict, provider: str, token: str | None, connection_id: str | None, write: bool = False):
+    secret = await _token(user, provider, token, connection_id, write)
+    db = get_db()
+    conn = await db.cloud_connections.find_one({"_id": connection_id, "org_id": user["org_id"]}) if connection_id else None
+    return cloudcopy.make_provider(provider, secret, cloudauth.renewer(db, conn) if conn else None)
+
+
 class ScanIn(BaseModel):
     source_token: str | None = Field(None, min_length=1, max_length=4096)
     source_connection_id: str | None = None
@@ -59,8 +66,7 @@ async def cloud_scan(job_id: str, body: ScanIn, user: dict = Depends(can_admin))
     _need(job, "created", "scanning")
     if job.get("source_type") != "cloud":
         raise HTTPException(409, "This job's source is not a cloud")
-    src = cloudcopy.make_provider(job["source_cloud_provider"], await _token(
-        user, job["source_cloud_provider"], body.source_token, body.source_connection_id))
+    src = await _provider(user, job["source_cloud_provider"], body.source_token, body.source_connection_id)
     if body.export_google_native and hasattr(src, "export_native"):
         src.export_native = True
     try:
@@ -77,10 +83,8 @@ async def cloud_relay(job_id: str, body: RelayIn, user: dict = Depends(can_admin
     job = await get_job(get_db(), user, job_id)
     if job.get("source_type") != "cloud":
         raise HTTPException(409, "This job's source is not a cloud")
-    src = cloudcopy.make_provider(job["source_cloud_provider"], await _token(
-        user, job["source_cloud_provider"], body.source_token, body.source_connection_id))
-    dst = cloudcopy.make_provider(job["cloud_provider"], await _token(
-        user, job["cloud_provider"], body.target_token, body.target_connection_id, write=True))
+    src = await _provider(user, job["source_cloud_provider"], body.source_token, body.source_connection_id)
+    dst = await _provider(user, job["cloud_provider"], body.target_token, body.target_connection_id, write=True)
     if body.export_google_native and hasattr(src, "export_native"):
         src.export_native = True
     try:
@@ -101,7 +105,7 @@ class HealthIn(BaseModel):
 async def health_check(body: HealthIn, user: dict = Depends(can_admin)):
     """Right after connecting: reads file metadata only (nothing downloaded, changed or deleted) and reports duplicates,
     same-name files, idle files by age and junk, with how much a migration could skip. The token is used in memory only."""
-    prov = cloudcopy.make_provider(body.provider, await _token(user, body.provider, body.token, body.connection_id))
+    prov = await _provider(user, body.provider, body.token, body.connection_id)
     try:
         files = [f async for f in prov.list_files()]
         skipped = getattr(prov, "skipped_native", 0)

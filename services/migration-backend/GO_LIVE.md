@@ -2,6 +2,8 @@
 
 Everything here is done in a web page you control. Secrets (anything marked SECRET) go only into Dokploy's **Environment** tab. Never paste them in chat or commit them.
 
+**Start with Google's review (section 3).** It takes weeks, and without it only 100 people you list by hand can connect a Google Drive.
+
 Replace `app-api.studentalumni.ai` with your real backend address if it differs.
 
 ## 1. Rotate the old database password
@@ -19,14 +21,22 @@ The Postgres password for the coming-soon site was pasted in chat earlier. In Do
 | `TOKEN_ENC_KEY` | SECRET, from `python -c "from cryptography.fernet import Fernet as F;print(F.generate_key().decode())"`. **Keep a copy somewhere safe**: without it saved cloud sign-ins cannot be read |
 | `OAUTH_REDIRECT_BASE` | `https://app-api.studentalumni.ai` (no slash at the end) |
 | `CORS_ORIGINS` | the web app's address, for example `https://app.studentalumni.ai` |
-| `APP_RETURN_URLS` | the web app's address and `databunk://auth` |
+| `APP_RETURN_URLS` | `https://app.studentalumni.ai/,databunk://auth` (the web app's address **with** a slash at the end, then a comma) |
 
 4. Deploy. If the build fails, send me the build log.
 5. Check `https://app-api.studentalumni.ai/api/health` answers.
 
+### The web app
+The app people sign in to is a second service:
+1. Create Service > **Application**, same repository and branch, build type **Dockerfile**, build path `/apps/app`.
+2. **Build Time Arguments**: `EXPO_PUBLIC_API_URL=https://app-api.studentalumni.ai` (no `/api`, no slash at the end). It is fixed at build time, so redeploy after changing it.
+3. Domain: port `80`, host `app.studentalumni.ai`, HTTPS on.
+
 ## 3. Google (Drive and sign-in with Google)
 1. Google Cloud Console > create or pick a project > **APIs & Services** > enable **Google Drive API**.
-2. **OAuth consent screen**: app name, support email, your email as developer. While in Testing, add every person who will try it under **Test users**. Read-only Drive access is a sensitive scope, so a public launch needs Google's verification later.
+2. **OAuth consent screen**: app name, support email, your email as developer. While in Testing, add every person who will try it under **Test users**. Two things to know while in Testing:
+   - At most 100 test users, and each Drive connection **stops after 7 days** and has to be connected again (same account, same access; do not press Disconnect, so stopped moves can continue). That is Google's rule, not a fault.
+   - Leaving Testing needs Google's review. Both the read-only and the full Drive permission are **restricted** scopes (Google's strictest level), and because files pass through our server Google also asks for a security assessment by an outside assessor, repeated every 12 months. Google says the review "can potentially take several weeks". See [Restricted scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification).
 3. **Credentials** > Create > **OAuth client ID** > type **Web application**.
 4. **Authorised redirect URIs**, add both:
    - `https://app-api.studentalumni.ai/api/oauth/google/callback`
@@ -39,8 +49,24 @@ The Postgres password for the coming-soon site was pasted in chat earlier. In Do
 - **Amazon S3**: set `AWS_ACCOUNT_ID` (the account that runs this server) and give the server an AWS identity (instance role or environment keys) that may call STS AssumeRole.
 - **SFTP, WebDAV**: nothing to set up.
 
-## 5. First test
-Sign in on the web app, press **Connect a service**, choose Google Drive, allow. Then the health check on the drive, then a small move to a second folder. If anything fails, send me the message on screen.
+## 5. First test: move files between two Google Drives
+Use two Google accounts of your own, both listed as test users. The first is only read; the second gets new files.
+1. In the first Drive make a small folder: a few files, two files with the same name, one name with a `/` in it, a Google Doc, and one file over 100 MB.
+2. Sign in on the web app. Connect the first account with read access and the second with full access. On Google's page, **tick the Google Drive box**.
+3. Run the health check on the first Drive.
+4. Build a plan from the first to the second. The Google Doc must be listed under "Cannot be moved" unless you chose to convert it.
+5. Approve. Close the browser tab during the copy, then come back: it must have carried on.
+6. The report must say 0 failed and 0 checksum differences. Open a few files in the second Drive.
 
-## 6. Not tested anywhere yet
-Real Google, Microsoft, Dropbox and AWS accounts; the Docker image; a real MongoDB; the Android and iOS apps on phones. Expect a first-run fix or two.
+If anything fails, send me the message on screen.
+
+## 6. First phone test
+Take `databunk-debug-apk` from the latest **Checks** run on GitHub (Actions > Checks > Artifacts) and install it on two Android phones on the same Wi-Fi. Android 8 or newer.
+Use copies of files you can afford to lose. Known limits today:
+- On Android 13 and newer the app can only see photos and videos, not documents.
+- Files arrive in the app's own folder on the new phone. **Uninstalling the app deletes them**, and the photo gallery does not show them.
+- Keep both phones on the transfer screen's Wi-Fi network. If the link drops, press the button again; finished parts are not sent twice.
+
+## 7. Not tested anywhere yet
+Real Google, Microsoft, Dropbox and AWS accounts, and the Android and iOS apps on phones. Expect a first-run fix or two.
+The Docker images, a real MongoDB and a move between two **simulated** Google Drives are tested on every change.

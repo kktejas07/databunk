@@ -59,7 +59,7 @@ export function ConnectionsScreen({ onCheck, onSignOut, onTeam, onUpload, onMove
       {items?.map((c) => (
         <Card key={c._id}>
           <Row left={<><Body style={{ fontWeight: '700' }}>{providerName(c.provider)}</Body><Body muted>{c.account ?? 'Account'} · {c.access === 'full' ? 'can read and write' : 'read only'}</Body></>} />
-          {c.status === 'needs_reconnect' && <Body style={{ color: colors.warnText }}>Sign-in expired. Disconnect and connect again.</Body>}
+          {c.status === 'needs_reconnect' && <Body style={{ color: colors.warnText }}>Sign-in expired. Connect the same account again below, with the same access. Your moves are kept.</Body>}
           {c.status === 'pending' && <Body style={{ color: colors.warnText }}>Setup not finished. Disconnect it and start again, or finish the steps in AWS.</Body>}
           <View style={{ gap: 10 }}>
             <Button label="Check this drive" onPress={() => onCheck(c)} disabled={c.status !== 'connected'} />
