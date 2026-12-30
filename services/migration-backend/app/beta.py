@@ -36,6 +36,13 @@ def app_url() -> str:
     return url
 
 
+def usable(email: str) -> bool:
+    if ADDRESS.fullmatch(email):
+        return True
+    print(f"Skipped, not a normal email address: {email!r}", file=sys.stderr)
+    return False
+
+
 def draft(template: str, email: str, **values) -> dict:
     subject, _, body = (EMAILS / f"{template}.txt").read_text().partition("\n\n")
     return {"email": email, "subject": subject.removeprefix("Subject: "), "body": body.format(**values)}
@@ -48,8 +55,7 @@ async def invite(db, emails: list[str], limit: int, again: bool = False):
         email = raw.strip().lower()
         if made >= limit:
             break
-        if not ADDRESS.fullmatch(email):
-            print(f"Skipped, not a normal email address: {email!r}", file=sys.stderr)
+        if not usable(email):
             continue
         if email in seen:
             continue
@@ -70,7 +76,7 @@ async def reconnect(db) -> list[dict]:
     out = []
     for user_id, conns in due.items():              # one email per person, however many accounts they connected
         user = await db.users.find_one({"_id": user_id})
-        if user:
+        if user and usable(user["email"]):
             lines = "\n".join(f"- {account}: ends on {ends:%d %B %Y}" for ends, account in sorted(conns))
             out.append(draft("reconnect", user["email"], name=user["name"], accounts=lines, app=url))
     return out
@@ -80,7 +86,7 @@ async def feedback(db) -> list[dict]:
     out = []
     async for run in db.bg_runs.find({"status": "done"}):
         user = await db.users.find_one_and_update({"_id": run["user_id"], "feedback_asked": {"$ne": True}}, {"$set": {"feedback_asked": True}})
-        if user:
+        if user and usable(user["email"]):
             out.append(draft("feedback", user["email"], name=user["name"]))
     return out
 

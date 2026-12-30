@@ -162,3 +162,26 @@ async def test_forget_says_when_google_did_not_confirm(client, monkeypatch, caps
     await client.database.cloud_connections.insert_one({"_id": "c", "org_id": u["org_id"], "provider": "google_drive", "account": "old@x.test", "refresh_token": "x"})
     await beta.forget(client.database, "a@x.test", yes=True)          # no key is set, so the token cannot even be read
     assert "did not confirm" in capsys.readouterr().err and await client.database.cloud_connections.count_documents({}) == 0
+
+
+async def test_removing_a_team_member_leaves_their_own_invitation_alone(client, monkeypatch):
+    db = client.database
+    code = code_of((await drafts(db, ["m@x.test"], 1))[0])
+    monkeypatch.setattr(settings, "signup", "open")
+    t, _ = await register(client, "o@x.test")
+    uid = (await client.post("/api/org/users", headers=auth(t), json={"email": "m@x.test", "name": "T", "role": "user"})).json()["id"]
+    assert (await client.delete(f"/api/org/users/{uid}", headers=auth(t))).status_code == 200
+    monkeypatch.setattr(settings, "signup", "invite")
+    assert await drafts(db, ["m@x.test"], 1) == []                     # no second invitation
+    assert (await sign_up(client, "m@x.test", code)).status_code == 201  # and nobody else could cancel the first
+
+
+async def test_every_draft_checks_the_address(client, monkeypatch):
+    monkeypatch.setattr(settings, "signup", "open")
+    await register(client, "=cmd@x.test")
+    u = await client.database.users.find_one({})
+    await client.database.bg_runs.insert_one({"_id": "1", "user_id": u["_id"], "org_id": u["org_id"], "status": "done"})
+    from datetime import timedelta
+    await client.database.cloud_connections.insert_one({"_id": "c", "org_id": u["org_id"], "user_id": u["_id"], "provider": "google_drive",
+        "status": "connected", "account": "a@x.test", "signed_in_at": (now() - timedelta(days=6)).isoformat()})
+    assert await beta.reconnect(client.database) == [] and await beta.feedback(client.database) == []

@@ -187,7 +187,8 @@ async def remove_user(user_id: str, admin: dict = Depends(can_admin)):
     u = await _target(db, admin, user_id)
     await db.users.delete_one({"_id": u["_id"]})
     await db.refresh_tokens.delete_many({"user_id": u["_id"]})      # their sign-in stops working at once
-    for name, q in (("invites", {"email": u["email"]}), ("login_failures", {"email": u["email"]}), ("agent_calls", {"user_id": u["_id"]})):
+    # An invitation is between the person and Databunk, not this workspace: it stays, and still works.
+    for name, q in (("login_failures", {"email": u["email"]}), ("agent_calls", {"user_id": u["_id"]})):
         await db[name].delete_many(q)
     await audit.record(db, admin["org_id"], admin["_id"], "user_removed", detail={"user_id": u["_id"], "role": u["role"]})
     return {"removed": True}
