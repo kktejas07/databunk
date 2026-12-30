@@ -43,6 +43,11 @@ The app people sign in to is a second service:
    - `https://app-api.studentalumni.ai/api/auth/google/callback`
 5. Send me the **client ID** (not secret). Put the **client secret** into Dokploy as `GOOGLE_CLIENT_SECRET` and the ID as `GOOGLE_CLIENT_ID`, then redeploy.
 
+### 3b. The pages Google asks for
+1. In the **coming-soon site** (the compose service from the repository root), Environment tab, set `EXPO_PUBLIC_LEGAL_NAME` (the person or company that runs Databunk) and `EXPO_PUBLIC_LEGAL_CONTACT` (an email address you read), then redeploy. This publishes `/privacy` and `/terms`. Without both values the pages stay unpublished. **Read them first** (`apps/mobile/legal/`), and have a lawyer check them.
+2. In the **web app**, add the build argument `EXPO_PUBLIC_SITE_URL` (the coming-soon site's address), so the sign-up form links to them.
+3. Then work through [GOOGLE_REVIEW.md](GOOGLE_REVIEW.md): the answers to paste and the script for the video.
+
 ## 4. Optional clouds (each needs the same pattern)
 - **OneDrive**: Microsoft Entra > App registrations > New, platform Web, redirect `https://app-api.studentalumni.ai/api/oauth/microsoft/callback`, add delegated permissions `Files.Read.All` and `offline_access`, create a client secret. Set `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`.
 - **Dropbox**: Dropbox App Console > Create app (scoped access, full Dropbox), redirect `https://app-api.studentalumni.ai/api/oauth/dropbox/callback`, permissions `files.metadata.read`, `files.content.read`, `account_info.read`. Set `DROPBOX_CLIENT_ID` and `DROPBOX_CLIENT_SECRET`.
@@ -70,3 +75,24 @@ Use copies of files you can afford to lose. Known limits today:
 ## 7. Not tested anywhere yet
 Real Google, Microsoft, Dropbox and AWS accounts, and the Android and iOS apps on phones. Expect a first-run fix or two.
 The Docker images, a real MongoDB and a move between two **simulated** Google Drives are tested on every change.
+
+## 8. The invited beta
+Only people with an invitation can create a workspace (`SIGNUP` is `invite` unless you change it). You need one too: use the second command in step 3 for your own address.
+
+**Google's limit counts accounts, not people.** A move from one Drive to another uses two Google accounts, so 100 places are about 50 people. Google says the limit covers the project's whole lifetime and cannot be reset, so invite in small groups.
+
+1. Sign in to the server (SSH). `docker ps` shows the exact container names; use them for `DATABASE` (the coming-soon site's Postgres) and `BACKEND` below.
+2. Save the waitlist, oldest first:
+   `docker exec DATABASE psql -U <user> -d <database> --csv -c "SELECT email FROM waitlist_entries ORDER BY created_at" > waitlist.csv`
+3. Write the drafts. **This sends nothing**. Use a new file name each time, so that links you have not sent yet are not overwritten:
+   `docker exec -i BACKEND python -m app.beta invite --limit 10 < waitlist.csv > drafts-1.csv`
+   For one person: `docker exec BACKEND python -m app.beta invite --again person@example.com > drafts-2.csv`
+4. Read the drafts, send them from your own mail server, then delete the files. The drafts hold personal invitation links.
+5. When someone replies with their Google accounts, add those under **Test users** at Google and tell them it is done.
+
+Running step 3 again takes the next people on the list. The waitlist page promises "One email when we launch", so an invitation is that one email: do not write to people who do not answer it.
+
+Every second day during the beta: `docker exec BACKEND python -m app.beta reconnect > drafts.csv` (connections that Google ends within two days).
+After the first moves: `docker exec BACKEND python -m app.beta feedback > drafts.csv` (people who finished a move, each only once).
+
+**When someone asks to be deleted:** `docker exec BACKEND python -m app.beta forget person@example.com` shows what would go; add `--yes` to delete it. This cannot be undone. Also remove them from the waitlist: `DELETE FROM waitlist_entries WHERE email = 'person@example.com';`

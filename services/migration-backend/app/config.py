@@ -39,6 +39,8 @@ class Settings:
     app_return_url = os.getenv("APP_RETURN_URL", "")                         # where to send the person after Google or Microsoft
     cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]            # web app origins, e.g. https://app.studentalumni.ai
     app_return_urls = [o.strip() for o in os.getenv("APP_RETURN_URLS", "").split(",") if o.strip()]       # exact addresses sign-in may return to (web app address, databunk://auth)
+    # "invite": only people with an invitation link can create a workspace (docker-compose.yml sets this). "open": anyone can.
+    signup = os.getenv("SIGNUP", "open").strip().lower()
     token_enc_key = os.getenv("TOKEN_ENC_KEY", "")                           # Fernet key: python -c "from cryptography.fernet import Fernet as F;print(F.generate_key().decode())"
 
 

@@ -170,6 +170,14 @@ class GoogleDrive:
         self._ids[folder_path] = fid
         return fid
 
+    async def has(self, path: str, size: int, sha256: str) -> bool:
+        """Is this exact file already there? Drive allows two files with one name, so without this a repeated move doubles everything."""
+        parent_path, _, name = path.rpartition("/")
+        parent = await self._ensure_folder(parent_path) if parent_path else "root"
+        data = (await self._get(f"{API}/files", params={
+            "q": f"'{parent}' in parents and name='{_q(name)}' and trashed=false", "fields": "files(size,sha256Checksum)", "pageSize": 100})).json()
+        return any(f.get("sha256Checksum") == sha256 and int(f.get("size", -1)) == size for f in data.get("files", []))
+
     async def start_upload(self, path: str, size: int) -> str:
         parent_path, _, name = path.rpartition("/")
         parent = await self._ensure_folder(parent_path) if parent_path else "root"

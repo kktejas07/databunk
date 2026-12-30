@@ -143,7 +143,13 @@ async def _copy_one(job: dict, f: dict, user: dict, src: CloudProvider, dst: Clo
         src.use_ref(f["path"], f["source_ref"])
     for attempt in range(3):
         try:
-            upload_id = await dst.start_upload(f.get("target_path") or f["path"], size)
+            target = f.get("target_path") or f["path"]
+            if hasattr(dst, "has") and await dst.has(target, size, f["sha256"]):
+                for index in range(f["chunk_count"]):
+                    await J.ack_chunk(job_id, f["_id"], J.ChunkIn(index=index), user)
+                remote = None
+                break
+            upload_id = await dst.start_upload(target, size)
             h = hashlib.sha256()
             for index in range(f["chunk_count"]):
                 data = await src.read(f["path"], index * chunk, min(chunk, size - index * chunk))
@@ -163,6 +169,10 @@ async def _copy_one(job: dict, f: dict, user: dict, src: CloudProvider, dst: Clo
     else:  # pragma: no cover
         return "failed"
 
+    if remote is None:
+        result = await J.complete_file(job_id, f["_id"], J.CompleteIn(target_sha256=f["sha256"]), user)
+        await J.get_db().files.update_one({"_id": f["_id"]}, {"$set": {"verified_by": "already_there"}})
+        return result.get("state", "failed")
     if remote.size != size:
         await J.fail_file(job_id, f["_id"], J.FailIn(reason="destination size differs from source"), user)
         return "failed"

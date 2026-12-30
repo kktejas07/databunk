@@ -47,6 +47,23 @@ jobs:
           docker run -d --name web -p 8081:80 databunk-web
           curl -sSf --retry 10 --retry-connrefused --retry-all-errors http://localhost:8081/ | grep -q '<div id="root">'
 
+  site:
+    name: Coming-soon site, privacy and terms pages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Without an owner's name the pages stay unpublished; with one they are served
+        run: |
+          docker build -t site-plain apps/mobile
+          docker build -t site-legal --build-arg EXPO_PUBLIC_LEGAL_NAME='Test & Co' --build-arg EXPO_PUBLIC_LEGAL_CONTACT=help@example.test apps/mobile
+          docker run -d --name plain -p 8082:80 site-plain
+          docker run -d --name legal -p 8083:80 site-legal
+          get() { curl -sSf --retry 10 --retry-connrefused --retry-all-errors "http://localhost:$1"; }
+          get 8083/privacy | grep -q 'run by Test &#38; Co'
+          get 8083/terms | grep -q '<h1>Terms of use</h1>'
+          get 8083/ | grep -q '<div id="root">'
+          ! get 8082/privacy | grep -q 'Privacy policy</h1>'
+
   engine:
     name: Transfer engine tests
     runs-on: ubuntu-latest
@@ -89,6 +106,7 @@ jobs:
             echo "JWT_SECRET=$(openssl rand -hex 32)"
             echo "TOKEN_ENC_KEY=$(openssl rand -base64 32 | tr '+/' '-_')"
             echo "OAUTH_REDIRECT_BASE=http://localhost:8000"
+            echo "SIGNUP=open"      # the smoke test makes its own workspace; the real default is invite
           } > .env
           docker network create dokploy-network
       - run: docker compose up -d --build --wait --wait-timeout 180

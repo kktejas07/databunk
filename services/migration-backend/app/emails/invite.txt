@@ -1,0 +1,27 @@
+Subject: Your invitation to try Databunk
+
+Hello,
+
+You joined the Databunk waitlist, and we would like you to be one of the first people to try it.
+
+Databunk moves your files from one Google Drive to another. Before anything moves, it shows you duplicates and files you have not used for a long time, so you can leave them behind. You approve the plan first. Afterwards you get a report that says how many files moved, which did not, and why.
+
+It takes two steps:
+
+1. Reply to this email with the Google accounts you want to use: the one you are moving from and the one you are moving to. We have to add them to a list at Google by hand before you can connect them. We will reply when that is done.
+
+2. Then create your workspace here, using this email address:
+{link}
+
+The link is only for you, works once, and ends after {days} days.
+
+Please know before you start:
+
+- This is a test version. Your original files stay where they are, but please do not close your old account or delete anything in it until you have checked the result.
+- Google has not finished reviewing Databunk, so Google will show a warning when you connect. That is expected at this stage.
+- For the same reason, Google ends each connection after 7 days. If a move is still running then, connect the same account again and press Continue.
+- Google Docs, Sheets and Slides are left out unless you ask for them to be converted to Word, Excel and PowerPoint files.
+
+If this is not for you, simply ignore this email. We will not write to you about the test again.
+
+The Databunk team

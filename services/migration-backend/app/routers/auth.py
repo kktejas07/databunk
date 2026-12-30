@@ -5,7 +5,7 @@ import time
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import audit
+from .. import audit, invites
 from ..config import settings
 from ..db import get_db
 from ..security import (
@@ -22,6 +22,7 @@ class Register(BaseModel):
     password: str = Field(min_length=10, max_length=200)
     name: str = Field(min_length=1, max_length=120)
     org_name: str = Field(min_length=1, max_length=120)
+    invite: str | None = Field(None, max_length=200)
 
 
 class Login(BaseModel):
@@ -48,19 +49,34 @@ async def issue_tokens(db, user: dict) -> dict:
     return {"access_token": access, "refresh_token": refresh, "token_type": "bearer"}
 
 
+@router.get("/auth/signup")
+async def signup_mode():
+    return {"invite_only": settings.signup != "open"}
+
+
 @router.post("/auth/register", status_code=201)
 async def register(body: Register):
     db = get_db()
     email = body.email.lower()
+    invite_only = settings.signup != "open"         # a typing mistake in the setting keeps the door closed
+    if invite_only:
+        await invites.check(db, body.invite, email)
     if await db.users.find_one({"email": email}):
         raise HTTPException(409, "Email already registered")
+    if invite_only:
+        await invites.use(db, body.invite)
     org = {"_id": new_id(), "name": body.org_name, "created_at": now().isoformat()}
     user = {
         "_id": new_id(), "org_id": org["_id"], "email": email, "name": body.name,
         "role": "owner", "password": hash_password(body.password), "created_at": now().isoformat(),
     }
-    await db.orgs.insert_one(org)
-    await db.users.insert_one(user)
+    try:
+        await db.orgs.insert_one(org)
+        await db.users.insert_one(user)
+    except Exception:
+        if invite_only:
+            await invites.give_back(db, body.invite)
+        raise
     await audit.record(db, org["_id"], user["_id"], "org_created", detail={"org_name": org["name"]})
     return await issue_tokens(db, user)
 
@@ -171,5 +187,7 @@ async def remove_user(user_id: str, admin: dict = Depends(can_admin)):
     u = await _target(db, admin, user_id)
     await db.users.delete_one({"_id": u["_id"]})
     await db.refresh_tokens.delete_many({"user_id": u["_id"]})      # their sign-in stops working at once
+    for name, q in (("invites", {"email": u["email"]}), ("login_failures", {"email": u["email"]}), ("agent_calls", {"user_id": u["_id"]})):
+        await db[name].delete_many(q)
     await audit.record(db, admin["org_id"], admin["_id"], "user_removed", detail={"user_id": u["_id"], "role": u["role"]})
     return {"removed": True}

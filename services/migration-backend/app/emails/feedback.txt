@@ -1,0 +1,15 @@
+Subject: How did your move go?
+
+Hello {name},
+
+You finished a move with Databunk. Thank you for trying it this early.
+
+Could you reply with short answers to three questions?
+
+1. Did everything you expected arrive in the new account?
+2. Was there a point where you were unsure what to do or what would happen?
+3. What nearly stopped you from using it?
+
+If something is missing or looks wrong, tell us that first and keep your old account open. We read every reply.
+
+The Databunk team

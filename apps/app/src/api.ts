@@ -98,7 +98,13 @@ export async function exchangeCode(code: string, nonce: string): Promise<{ acces
 }
 
 export const signIn = (email: string, password: string) => authCall('/auth/login', { email, password });
-export const register = (b: { email: string; password: string; name: string; org_name: string }) => authCall('/auth/register', b);
+export const register = (b: { email: string; password: string; name: string; org_name: string; invite?: string }) => authCall('/auth/register', b);
+
+export async function inviteOnly(): Promise<boolean> {
+  const r = await raw('/auth/signup', {});
+  if (!r.ok) throw await readError(r);
+  return (await r.json()).invite_only;
+}
 
 export const listConnections = () => api<Connection[]>('/connections');
 export const startConnect = (provider: 'google_drive' | 'onedrive' | 'dropbox', access: Connection['access']) =>

@@ -48,6 +48,9 @@ services:
         # Baked into the Expo web bundle. For split domains use the full API
         # URL, e.g. https://databunk-api.studentalumni.ai/api
         EXPO_PUBLIC_API_URL: ${EXPO_PUBLIC_API_URL:-/api}
+        # Set both to publish /privacy and /terms (Google's review needs them)
+        EXPO_PUBLIC_LEGAL_NAME: ${EXPO_PUBLIC_LEGAL_NAME:-}
+        EXPO_PUBLIC_LEGAL_CONTACT: ${EXPO_PUBLIC_LEGAL_CONTACT:-}
     restart: unless-stopped
     depends_on:
       api:

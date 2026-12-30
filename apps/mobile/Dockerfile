@@ -16,7 +16,12 @@ COPY . .
 ARG EXPO_PUBLIC_API_URL=/api
 ENV EXPO_PUBLIC_API_URL=$EXPO_PUBLIC_API_URL
 
-RUN npx expo export --platform web --output-dir dist --clear
+# Who runs Databunk, and a contact address that works. Both are needed for the privacy and terms pages to be published.
+ARG EXPO_PUBLIC_LEGAL_NAME=
+ARG EXPO_PUBLIC_LEGAL_CONTACT=
+ENV EXPO_PUBLIC_LEGAL_NAME=$EXPO_PUBLIC_LEGAL_NAME EXPO_PUBLIC_LEGAL_CONTACT=$EXPO_PUBLIC_LEGAL_CONTACT
+
+RUN npx expo export --platform web --output-dir dist --clear && node legal/build.mjs
 
 FROM nginx:1.27-alpine
 

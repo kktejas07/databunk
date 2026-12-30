@@ -23,7 +23,7 @@ PROVIDERS = {
         "revoke_url": "https://oauth2.googleapis.com/revoke",
         "scopes": {"read": ["https://www.googleapis.com/auth/drive.readonly"],
                    "full": ["https://www.googleapis.com/auth/drive"]},
-        "extra": {"access_type": "offline", "prompt": "consent", "include_granted_scopes": "true"},
+        "extra": {"access_type": "offline", "prompt": "consent"},
         "id": lambda: settings.google_client_id, "secret": lambda: settings.google_client_secret,
         "path": "google",
     },
@@ -148,12 +148,13 @@ async def finish(db, state: str, code: str) -> dict:
             raise HTTPException(400, "Google Drive access was not ticked on Google's page. Connect again and tick the Google Drive box.")
     conn = {"_id": new_id(), "org_id": st["org_id"], "user_id": st["user_id"], "provider": st["provider"],
             "access": st["access"], "account": await _who(st["provider"], tok["access_token"]),
-            "refresh_token": seal(tok["refresh_token"]), "status": "connected", "created_at": now().isoformat()}
+            "refresh_token": seal(tok["refresh_token"]), "status": "connected", "created_at": now().isoformat(),
+            "signed_in_at": now().isoformat()}
     # Signing in again to the same account renews that connection, so a move that stopped when the sign-in expired can be continued.
     # (Google ends every sign-in after 7 days while the project is in Testing.)
     old = conn["account"] and await db.cloud_connections.find_one_and_update(
         {"org_id": conn["org_id"], "provider": conn["provider"], "access": conn["access"], "account": conn["account"]},
-        {"$set": {k: conn[k] for k in ("refresh_token", "status", "user_id")}})
+        {"$set": {k: conn[k] for k in ("refresh_token", "status", "user_id", "signed_in_at")}})
     if old:
         return {**conn, "_id": old["_id"]}
     await db.cloud_connections.insert_one(conn)
@@ -171,21 +172,21 @@ async def access_token(db, conn: dict) -> str:
     return tok["access_token"]
 
 
-async def revoke(conn: dict) -> None:
+async def revoke(conn: dict) -> bool:
+    """Ends the access at the provider. False when a provider that supports this did not confirm it; we still delete our copy."""
     if conn.get("kind", "oauth") != "oauth":
-        return
+        return True
     cfg = PROVIDERS[conn["provider"]]
-    if conn["provider"] == "dropbox":
-        try:
+    try:
+        if conn["provider"] == "dropbox":
             tok = await _token_call("dropbox", {"grant_type": "refresh_token", "refresh_token": unseal(conn["refresh_token"])})
             async with http_client() as c:
-                await c.post("https://api.dropboxapi.com/2/auth/token/revoke", headers={"Authorization": f"Bearer {tok['access_token']}"})
-        except Exception:
-            pass
-        return
-    if cfg["revoke_url"]:
-        try:
+                r = await c.post("https://api.dropboxapi.com/2/auth/token/revoke", headers={"Authorization": f"Bearer {tok['access_token']}"})
+        elif cfg["revoke_url"]:
             async with http_client() as c:
-                await c.post(cfg["revoke_url"], data={"token": unseal(conn["refresh_token"])})
-        except Exception:
-            pass        # we still delete our copy
+                r = await c.post(cfg["revoke_url"], data={"token": unseal(conn["refresh_token"])})
+        else:
+            return True
+        return r.status_code in (200, 400)          # 400: Google no longer knows this token, so the access has already ended
+    except Exception:
+        return False
