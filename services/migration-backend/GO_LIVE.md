@@ -12,6 +12,7 @@ The Postgres password for the coming-soon site was pasted in chat earlier. In Do
 ## 2. Create the backend in Dokploy
 1. Create Service > **Compose**, repository `kktejas07/databunk`, branch `main`, compose path `services/migration-backend/docker-compose.yml`.
 2. Domain: service `backend`, port `8000`, host `app-api.studentalumni.ai`, HTTPS on.
+   Keep Dokploy's own Traefik in front with its standard settings, and never publish port 8000 directly. The limit on wrong passwords goes by the caller's address, which Traefik writes in `X-Forwarded-For` in place of anything the caller sent. The server believes that header only from private networks (`FORWARDED_ALLOW_IPS` in the Dockerfile). If you put another proxy in front, such as Cloudflare, set up Traefik to trust that proxy's addresses; otherwise many people look like one caller.
 3. Environment tab (SECRET values are random, make them yourself):
 
 | Name | Value |

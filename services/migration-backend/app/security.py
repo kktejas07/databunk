@@ -101,6 +101,6 @@ can_admin = require_roles(*MANAGES)
 
 def public(doc: dict) -> dict:
     """Shape a stored document for an API response."""
-    out = {k: v for k, v in doc.items() if k not in ("_id", "password", "code_hash", "google_sub")}
+    out = {k: v for k, v in doc.items() if k not in ("_id", "password", "code_hash", "google_sub", "known_places")}
     out["id"] = doc["_id"]
     return out

@@ -1,8 +1,10 @@
+import hashlib
+import hmac
+import ipaddress
+import time
 from typing import Literal
 
-import time
-
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .. import audit, invites, resets
@@ -55,7 +57,7 @@ async def signup_mode():
 
 
 @router.post("/auth/register", status_code=201)
-async def register(body: Register):
+async def register(body: Register, request: Request):
     db = get_db()
     email = body.email.lower()
     invite_only = settings.signup != "open"         # a typing mistake in the setting keeps the door closed
@@ -78,40 +80,80 @@ async def register(body: Register):
             await invites.give_back(db, body.invite)
         raise
     await audit.record(db, org["_id"], user["_id"], "org_created", detail={"org_name": org["name"]})
+    await _remember(db, user, request)
     return await issue_tokens(db, user)
 
 
-async def _password_ok(db, email: str, password: str) -> dict:
-    """The person with this email and password. Slows down guessing: the count is per email, and unknown emails count too, so the
-    answer never reveals whether an account exists. A correct password clears the count."""
-    window = time.time() - settings.login_window_seconds
-    recent = [f async for f in db.login_failures.find({"email": email, "at": {"$gt": window}}).sort("at", 1)]
-    if len(recent) >= settings.login_max_failures:
-        wait = max(1, int(recent[0]["at"] + settings.login_window_seconds - time.time()))
-        raise HTTPException(429, "Too many wrong passwords. Try again later.", headers={"Retry-After": str(wait)})
+def _network(request: Request) -> str:
+    """The caller's address. One home or office gets a whole /64 of IPv6 addresses, so those count as one."""
+    host = request.client.host if request.client else ""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return str(ip) if ip.version == 4 else str(ipaddress.ip_network(f"{ip}/64", strict=False))
+
+
+def _known(request: Request) -> str:
+    """A keyed fingerprint of the caller's address, to recognise a place this person signed in from without storing the address."""
+    return hmac.new(settings.jwt_secret.encode(), f"known:{_network(request)}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+async def _remember(db, user: dict, request: Request):
+    """Keeps the last five places. Call it only after a password or a reset link, not for a refresh token:
+    a stolen one could push the person's own places off the list."""
+    places, here = user.get("known_places") or [], _known(request)
+    if places[-1:] != [here]:
+        await db.users.update_one({"_id": user["_id"]}, {"$set": {"known_places": [p for p in places if p != here][-4:] + [here]}})
+
+
+SIGNED_IN = "signed in"         # stands in for the address when someone who is signed in changes their password
+
+
+async def _password_ok(db, email: str, password: str, request: Request, signed_in: bool = False) -> dict:
+    """The person with this email and password. Slows down guessing, counted per email AND caller, so a stranger's wrong guesses do
+    not keep the real person out. A much higher limit per email holds back guesses from many places at once; it does not apply to a
+    place this person signed in from before, nor to someone who is signed in. Unknown emails count the same way, so the answer never
+    reveals whether an account exists. A right password clears the count of this caller only."""
+    ip = SIGNED_IN if signed_in else _network(request)
     user = await db.users.find_one({"email": email})
+    known = signed_in or bool(user and _known(request) in (user.get("known_places") or []))
+    # Written down before the password is checked, so guesses sent at the same moment all count.
+    attempt = {"_id": new_id(), "email": email, "ip": ip, "at": time.time(), "created": now()}
+    await db.login_failures.insert_one(attempt)
+    others = [f async for f in db.login_failures.find(
+        {"email": email, "at": {"$gt": time.time() - settings.login_window_seconds}, "_id": {"$ne": attempt["_id"]}}).sort("at", 1)]
+    mine = [f for f in others if f["ip"] == ip]
+    limits = [(mine, settings.login_max_failures)] + ([] if known else [(others, settings.login_max_failures_total)])
+    for failures, limit in limits:
+        if len(failures) >= limit:
+            await db.login_failures.delete_one({"_id": attempt["_id"]})
+            wait = max(1, int(failures[-limit]["at"] + settings.login_window_seconds - time.time()))
+            raise HTTPException(429, "Too many wrong passwords. Try again later.", headers={"Retry-After": str(wait)})
     if not user or not user.get("password") or not verify_password(password, user["password"]):
-        await db.login_failures.insert_one({"_id": new_id(), "email": email, "at": time.time(), "created": now()})
         raise HTTPException(401, "Wrong email or password")
-    await db.login_failures.delete_many({"email": email})
+    await db.login_failures.delete_many({"email": email, "ip": ip})
     return user
 
 
 @router.post("/auth/login")
-async def login(body: Login):
+async def login(body: Login, request: Request):
     db = get_db()
-    user = await _password_ok(db, body.email.lower(), body.password)
+    user = await _password_ok(db, body.email.lower(), body.password, request)
     await audit.record(db, user["org_id"], user["_id"], "sign_in")
+    await _remember(db, user, request)
     return await issue_tokens(db, user)
 
 
-async def _new_password(db, user: dict, password: str, action: str) -> dict:
+async def _new_password(db, user: dict, password: str, action: str, request: Request) -> dict:
     """Saves the password and ends every other sign-in. An access token already handed out still runs out by itself (30 minutes)."""
     await db.users.update_one({"_id": user["_id"]}, {"$set": {"password": hash_password(password)}})
     await db.refresh_tokens.delete_many({"user_id": user["_id"]})
     await db.password_resets.delete_many({"user_id": user["_id"]})
     await db.login_failures.delete_many({"email": user["email"]})
     await audit.record(db, user["org_id"], user["_id"], action)
+    await _remember(db, user, request)
     return await issue_tokens(db, user)
 
 
@@ -121,17 +163,17 @@ class PasswordChange(BaseModel):
 
 
 @router.post("/auth/password")
-async def change_password(body: PasswordChange, user: dict = Depends(current_user)):
+async def change_password(body: PasswordChange, request: Request, user: dict = Depends(current_user)):
     db = get_db()
     if not user.get("password"):
         raise HTTPException(409, "You sign in with Google and have no password here. Ask for a password link if you want one.")
     try:
-        await _password_ok(db, user["email"], body.current)
+        await _password_ok(db, user["email"], body.current, request, signed_in=True)
     except HTTPException as e:
         if e.status_code == 401:                # 401 would make the app think the sign-in itself has ended
             raise HTTPException(400, "The current password is not right.")
         raise
-    return await _new_password(db, user, body.new, "password_changed")
+    return await _new_password(db, user, body.new, "password_changed", request)
 
 
 class PasswordReset(BaseModel):
@@ -140,14 +182,14 @@ class PasswordReset(BaseModel):
 
 
 @router.post("/auth/reset")
-async def reset_password(body: PasswordReset):
+async def reset_password(body: PasswordReset, request: Request):
     """Sets a new password with the one-time link that the owner of the service sent (python -m app.beta reset)."""
     db = get_db()
     link = await resets.take(db, body.code)
     user = link and await db.users.find_one({"_id": link["user_id"]})
     if not user:
         raise HTTPException(400, "This link has ended or was already used. Ask for a new one.")
-    return await _new_password(db, user, body.password, "password_reset")
+    return await _new_password(db, user, body.password, "password_reset", request)
 
 
 @router.post("/auth/refresh")
@@ -169,9 +211,15 @@ async def me(user: dict = Depends(current_user)):
     return public(user)
 
 
+def _only_owner_makes_admins(admin: dict, role: str):
+    if role == "admin" and admin["role"] != "owner":
+        raise HTTPException(403, "Only the owner can make someone an admin")
+
+
 @router.post("/org/users", status_code=201)
 async def add_user(body: NewUser, admin: dict = Depends(can_admin)):
     db = get_db()
+    _only_owner_makes_admins(admin, body.role)
     email = body.email.lower()
     if await db.users.find_one({"email": email}):
         raise HTTPException(409, "Email already registered")
@@ -221,8 +269,7 @@ async def list_users(admin: dict = Depends(can_admin)):
 async def change_role(user_id: str, body: RoleIn, admin: dict = Depends(can_admin)):
     db = get_db()
     u = await _target(db, admin, user_id)
-    if body.role == "admin" and admin["role"] != "owner":
-        raise HTTPException(403, "Only the owner can make someone an admin")
+    _only_owner_makes_admins(admin, body.role)
     if u["role"] != body.role:
         await db.users.update_one({"_id": u["_id"]}, {"$set": {"role": body.role}})
         await audit.record(db, admin["org_id"], admin["_id"], "user_role_changed",
