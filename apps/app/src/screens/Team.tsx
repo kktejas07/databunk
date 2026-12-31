@@ -5,10 +5,10 @@ import { Body, Button, Card, Chip, ErrorText, Field, H1, Row } from '../ui';
 
 type Assignable = Exclude<Role, 'owner'>;
 const ROLES: { id: Assignable; label: string; hint: string }[] = [
-  { id: 'admin', label: 'Admin', hint: 'Manages people, accounts and policy, and approves plans.' },
-  { id: 'operator', label: 'Operator', hint: 'Runs moves.' },
-  { id: 'auditor', label: 'Auditor', hint: 'Read-only. Can read reports and the audit log.' },
-  { id: 'user', label: 'User', hint: 'Runs moves.' },
+  { id: 'admin', label: 'Admin', hint: 'Manages people, accounts and policy, and approves sensitive files.' },
+  { id: 'operator', label: 'Operator', hint: 'Checks and moves files between the accounts your admins connected, and sees their file names. Cannot connect accounts or manage people.' },
+  { id: 'auditor', label: 'Auditor', hint: 'Read-only. Sees every move and its report.' },
+  { id: 'user', label: 'User', hint: 'Checks and moves files between the accounts your admins connected, and sees their file names. Cannot connect accounts or manage people.' },
 ];
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 

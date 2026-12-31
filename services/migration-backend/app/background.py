@@ -14,7 +14,7 @@ from . import cloudauth, cloudcopy
 from . import connectors  # noqa: F401  (registers the built-in connectors)
 from .db import get_db
 from .routers import jobs as J
-from .security import now
+from .security import RUNS_MOVES, now
 
 BATCH = 100
 POLL_SECONDS = 5
@@ -97,7 +97,7 @@ async def _run(job_id: str) -> None:
                 await _set(db, job_id, status="cancelled")
                 return
             user = await db.users.find_one({"_id": run["user_id"], "org_id": run["org_id"]})
-            if not user or user["role"] not in ("owner", "admin"):
+            if not user or user["role"] not in RUNS_MOVES:
                 raise HTTPException(403, "The person who started this copy no longer has access")
             job = await J.get_job(db, user, job_id)
             src, dst = await _providers(db, run, job)

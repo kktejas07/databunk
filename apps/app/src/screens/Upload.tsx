@@ -92,9 +92,10 @@ export function UploadScreen({ onBack }: { onBack: () => void }) {
 
   async function upload(first: boolean) {
     if (!jobId || !target) return;
-    setError(null); setBusy(true); setPaused(false); stop.current = false; setStage('sending');
+    setError(null); setBusy(true); setPaused(false); stop.current = false;
     try {
       if (first) { await approveJob(jobId); await startJob(jobId); }
+      setStage('sending');
       await beginLocalUpload(jobId, target);
       const byPath = new Map(files.map((f) => [f.path, f]));
       for (;;) {
@@ -133,7 +134,7 @@ export function UploadScreen({ onBack }: { onBack: () => void }) {
         <>
           <Card>
             <Body style={{ fontWeight: '700' }}>Upload to</Body>
-            {targets.length === 0 && <Body muted>Connect an account with full access first. Full access is needed to write files into it.</Body>}
+            {targets.length === 0 && <Body muted>This needs an account that was connected with full access, so that files can be written into it.</Body>}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {targets.map((c) => <Chip key={c._id} label={`${providerName(c.provider)} ${c.account ?? ''}`} on={target?._id === c._id} onPress={() => setTarget(c)} />)}
             </View>

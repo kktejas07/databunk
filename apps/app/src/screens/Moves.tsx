@@ -22,7 +22,8 @@ function stateOf(m: MoveRow): { text: string; live: boolean; stopped: boolean } 
   return { text: 'Plan not approved. Nothing was moved', live: false, stopped: false };
 }
 
-export function MovesScreen({ onBack }: { onBack: () => void }) {
+/** `readOnly` is the auditor's first screen: every move and its report, and no buttons that change anything. */
+export function MovesScreen({ onBack, readOnly, onSignOut }: { onBack?: () => void; readOnly?: boolean; onSignOut?: () => void }) {
   const [rows, setRows] = useState<MoveRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -48,9 +49,9 @@ export function MovesScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <View style={{ gap: 16 }}>
-      <Button kind="secondary" label="Back" onPress={onBack} />
-      <H1>Your moves</H1>
-      <Body muted>Copies that run on the server carry on when the app is closed. Come back here to check them, stop them or continue them.</Body>
+      {onBack && <Button kind="secondary" label="Back" onPress={onBack} />}
+      <H1>{readOnly ? 'Moves in this workspace' : 'Your moves'}</H1>
+      <Body muted>{readOnly ? 'You can read every move and its report. Changing something needs another role.' : 'Copies that run on the server carry on when the app is closed. Come back here to check them, stop them or continue them.'}</Body>
       <ErrorText message={error} />
       {rows?.length === 0 && <Body muted>No moves yet.</Body>}
       {rows?.map((m) => {
@@ -63,8 +64,8 @@ export function MovesScreen({ onBack }: { onBack: () => void }) {
             <Bar label={s.text} detail={`${count(m.files.verified)} of ${count(m.files.verified + m.files.pending + m.files.failed)} files · ${bytes(m.bytes.verified)}`} pct={m.percent} color={m.files.failed ? colors.danger : colors.primary} />
             {m.files.failed > 0 && <Body style={{ color: colors.danger }}>{count(m.files.failed)} files failed</Body>}
             {m.copy?.error && <Body style={{ color: colors.danger }}>{m.copy.error}</Body>}
-            {s.live && m.copy?.status !== 'cancelling' && <Button kind="secondary" label="Stop copying" onPress={() => act(m.id, () => cancelBackground(m.id))} busy={busy === m.id} />}
-            {s.stopped && <Button label="Continue" onPress={() => act(m.id, () => continueBackground(m.id))} busy={busy === m.id} />}
+            {!readOnly && s.live && m.copy?.status !== 'cancelling' && <Button kind="secondary" label="Stop copying" onPress={() => act(m.id, () => cancelBackground(m.id))} busy={busy === m.id} />}
+            {!readOnly && s.stopped && <Button label="Continue" onPress={() => act(m.id, () => continueBackground(m.id))} busy={busy === m.id} />}
             {done && <Button kind="secondary" label="Show the report" onPress={() => act(m.id, async () => setReport({ id: m.id, r: await readReport(m.id) }))} busy={busy === m.id} />}
             {report?.id === m.id && (
               <>
@@ -79,6 +80,7 @@ export function MovesScreen({ onBack }: { onBack: () => void }) {
         );
       })}
       <Button kind="secondary" label="Refresh" onPress={load} />
+      {onSignOut && <Button kind="secondary" label="Sign out" onPress={onSignOut} />}
     </View>
   );
 }

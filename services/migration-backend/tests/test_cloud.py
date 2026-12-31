@@ -133,11 +133,11 @@ async def test_corrupted_copy_is_detected_and_never_marked_verified(client):
     assert "verified" not in states
 
 
-async def test_non_admin_cannot_relay_and_unknown_connector_is_501(client):
+async def test_auditor_cannot_relay_and_unknown_connector_is_501(client):
     owner, job = await setup(client, FakeCloud("google_drive", {"a": b"1", "b": b"2", "c": b"3"}), FakeCloud("onedrive"))
     await client.post("/api/org/users", headers=auth(owner), json={
-        "email": "op@acme.test", "password": "correct-horse-battery", "name": "Oscar", "role": "operator"})
-    op = (await client.post("/api/auth/login", json={"email": "op@acme.test", "password": "correct-horse-battery"})).json()["access_token"]
-    assert (await relay(client, op, job)).status_code == 403
+        "email": "au@acme.test", "password": "correct-horse-battery", "name": "Aud", "role": "auditor"})
+    au = (await client.post("/api/auth/login", json={"email": "au@acme.test", "password": "correct-horse-battery"})).json()["access_token"]
+    assert (await relay(client, au, job)).status_code == 403
     del cloudcopy.PROVIDERS["onedrive"]
     assert (await relay(client, owner, job)).status_code == 501

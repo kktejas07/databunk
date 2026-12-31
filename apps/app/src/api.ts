@@ -165,6 +165,11 @@ export const jobProgress = (id: string) => api<Progress>(`/jobs/${id}/progress`)
 export const finishJob = (id: string) => post<{ status: string; failed_files: number; recommendations: string[] }>(`/jobs/${id}/finish`);
 export const readReport = (id: string) => api<Report>(`/jobs/${id}/report`);
 
+// ---- Who is signed in ----
+export type Me = { id: string; email: string; name: string | null; role: Role };
+export const readMe = () => api<Me>('/auth/me');
+export const isAdmin = (r: Role) => r === 'owner' || r === 'admin';
+
 // ---- Team ----
 export type Role = 'owner' | 'admin' | 'operator' | 'auditor' | 'user';
 export type Member = { id: string; email: string; name: string | null; role: Role; created_at: string | null; sign_in: string[] };
