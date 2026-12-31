@@ -45,7 +45,7 @@ The app people sign in to is a second service:
 
 ### 3b. The pages Google asks for
 1. In the **coming-soon site** (the compose service from the repository root), Environment tab, set `EXPO_PUBLIC_LEGAL_NAME` (the person or company that runs Databunk) and `EXPO_PUBLIC_LEGAL_CONTACT` (an email address you read), then redeploy. This publishes `/privacy` and `/terms`. Without both values the pages stay unpublished. **Read them first** (`apps/mobile/legal/`), and have a lawyer check them.
-2. In the **web app**, add the build argument `EXPO_PUBLIC_SITE_URL` (the coming-soon site's address), so the sign-up form links to them.
+2. In the **web app**, add the build argument `EXPO_PUBLIC_SITE_URL` (the coming-soon site's address), so the sign-up form links to them, and `EXPO_PUBLIC_CONTACT` (the same contact address), which the "Forgot your password?" text shows.
 3. Then work through [GOOGLE_REVIEW.md](GOOGLE_REVIEW.md): the answers to paste and the script for the video.
 
 ## 4. Optional clouds (each needs the same pattern)
@@ -94,5 +94,7 @@ Running step 3 again takes the next people on the list. The waitlist page promis
 
 Every second day during the beta: `docker exec BACKEND python -m app.beta reconnect > drafts.csv` (connections that Google ends within two days).
 After the first moves: `docker exec BACKEND python -m app.beta feedback > drafts.csv` (people who finished a move, each only once).
+
+**When someone forgets their password:** they write to you from the address they sign in with. Check that it is that address, then `docker exec BACKEND python -m app.beta reset person@example.com > drafts-3.csv` and send the draft to that same address only. The link works once and ends after 24 hours.
 
 **When someone asks to be deleted:** `docker exec BACKEND python -m app.beta forget person@example.com` shows what would go; add `--yes` to delete it. This cannot be undone. Also remove them from the waitlist: `DELETE FROM waitlist_entries WHERE email = 'person@example.com';`

@@ -5,6 +5,7 @@ CSV (email, subject, body) for you to read and then send yourself.
     python -m app.beta invite --again person@example.com > drafts.csv     a new link for one person (the old link stops working)
     python -m app.beta reconnect > drafts.csv      people whose Google Drive connection reaches Google's 7-day limit within 2 days
     python -m app.beta feedback > drafts.csv       people who finished a move between clouds and were not asked yet
+    python -m app.beta reset person@example.com > drafts.csv    a link to set a new password. Only when they wrote to you FROM that address
     python -m app.beta forget person@example.com   shows what deleting this owner's workspace removes; add --yes to delete it
 
 waitlist.csv needs a column called "email", in the order people should be invited. The drafts hold personal invitation links:
@@ -19,7 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import db as dbmod
-from . import background, invites, oauth
+from . import background, invites, oauth, resets
 from .config import settings
 from .security import now
 
@@ -91,6 +92,13 @@ async def feedback(db) -> list[dict]:
     return out
 
 
+async def reset(db, email: str) -> list[dict]:
+    user = await db.users.find_one({"email": email.strip().lower()})
+    if not user:
+        raise SystemExit("Nobody signs in with this address.")
+    return [draft("reset", user["email"], name=user["name"], link=f"{app_url()}#reset={await resets.create(db, user)}", hours=resets.HOURS)]
+
+
 async def forget(db, email: str, yes: bool) -> dict:
     """Deletes a whole workspace: every record of the organisation, its people and its moves. Google access is taken back first."""
     email = email.strip().lower()
@@ -130,6 +138,7 @@ async def main(argv: list[str]) -> None:
     i.add_argument("--again", metavar="EMAIL")
     sub.add_parser("reconnect")
     sub.add_parser("feedback")
+    sub.add_parser("reset").add_argument("email")
     f = sub.add_parser("forget")
     f.add_argument("email")
     f.add_argument("--yes", action="store_true")
@@ -150,7 +159,7 @@ async def main(argv: list[str]) -> None:
             sys.stdout.flush()
             n += 1
     else:
-        drafts = await {"reconnect": reconnect, "feedback": feedback}[a.cmd](db)
+        drafts = await reset(db, a.email) if a.cmd == "reset" else await {"reconnect": reconnect, "feedback": feedback}[a.cmd](db)
         w.writerows(drafts)
         n = len(drafts)
     print(f"{n} drafts written. Nothing was sent.", file=sys.stderr)

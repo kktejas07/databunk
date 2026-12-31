@@ -23,7 +23,7 @@ function stateOf(m: MoveRow): { text: string; live: boolean; stopped: boolean } 
 }
 
 /** `readOnly` is the auditor's first screen: every move and its report, and no buttons that change anything. */
-export function MovesScreen({ onBack, readOnly, onSignOut }: { onBack?: () => void; readOnly?: boolean; onSignOut?: () => void }) {
+export function MovesScreen({ onBack, readOnly, onSignOut, onPassword }: { onPassword?: () => void; onBack?: () => void; readOnly?: boolean; onSignOut?: () => void }) {
   const [rows, setRows] = useState<MoveRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -80,6 +80,7 @@ export function MovesScreen({ onBack, readOnly, onSignOut }: { onBack?: () => vo
         );
       })}
       <Button kind="secondary" label="Refresh" onPress={load} />
+      {onPassword && <Button kind="secondary" label="Change password" onPress={onPassword} />}
       {onSignOut && <Button kind="secondary" label="Sign out" onPress={onSignOut} />}
     </View>
   );

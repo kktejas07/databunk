@@ -10,12 +10,13 @@ import { TeamScreen } from './src/screens/Team';
 import { DevicesScreen } from './src/screens/Devices';
 import { MovesScreen } from './src/screens/Moves';
 import { UploadScreen } from './src/screens/Upload';
-import { SignInScreen } from './src/screens/SignIn';
+import { PasswordScreen } from './src/screens/Password';
+import { SignInScreen, link } from './src/screens/SignIn';
 import { completeWebSignIn } from './src/googleSignIn';
 import { colors } from './src/theme';
 import { Button, ErrorText } from './src/ui';
 
-type Route = { name: 'loading' } | { name: 'signin' } | { name: 'accounts' } | { name: 'health'; connection: Connection } | { name: 'move'; connection: Connection } | { name: 'team' } | { name: 'upload' } | { name: 'moves' } | { name: 'devices' };
+type Route = { name: 'loading' } | { name: 'signin' } | { name: 'accounts' } | { name: 'health'; connection: Connection } | { name: 'move'; connection: Connection } | { name: 'team' } | { name: 'upload' } | { name: 'moves' } | { name: 'devices' } | { name: 'password' };
 
 export default function App() {
   const [route, setRoute] = useState<Route>({ name: 'loading' });
@@ -30,7 +31,7 @@ export default function App() {
     completeWebSignIn().then(async (back) => {
       if (back?.ok) return setRoute({ name: 'accounts' });
       if (back) setNotice(back.message);
-      setRoute((await loadTokens()) ? { name: 'accounts' } : { name: 'signin' });
+      setRoute(!link.reset && (await loadTokens()) ? { name: 'accounts' } : { name: 'signin' });
     });
   }, []);
 
@@ -51,10 +52,11 @@ export default function App() {
           {route.name === 'accounts' && !me && (meError
             ? <View style={{ gap: 16 }}><ErrorText message={meError} /><Button label="Try again" onPress={loadMe} /><Button kind="secondary" label="Sign out" onPress={signOut} /></View>
             : <ActivityIndicator color={colors.primary} />)}
-          {route.name === 'accounts' && me?.role === 'auditor' && <MovesScreen readOnly onSignOut={signOut} />}
-          {route.name === 'accounts' && me && me.role !== 'auditor' && <ConnectionsScreen admin={isAdmin(me.role)} onDevices={() => setRoute({ name: 'devices' })} onMoves={() => setRoute({ name: 'moves' })} onUpload={() => setRoute({ name: 'upload' })} onTeam={() => setRoute({ name: 'team' })} onCheck={(c) => setRoute({ name: 'health', connection: c })} onSignOut={signOut} />}
+          {route.name === 'accounts' && me?.role === 'auditor' && <MovesScreen readOnly onPassword={() => setRoute({ name: 'password' })} onSignOut={signOut} />}
+          {route.name === 'accounts' && me && me.role !== 'auditor' && <ConnectionsScreen onPassword={() => setRoute({ name: 'password' })} admin={isAdmin(me.role)} onDevices={() => setRoute({ name: 'devices' })} onMoves={() => setRoute({ name: 'moves' })} onUpload={() => setRoute({ name: 'upload' })} onTeam={() => setRoute({ name: 'team' })} onCheck={(c) => setRoute({ name: 'health', connection: c })} onSignOut={signOut} />}
           {route.name === 'health' && <HealthScreen connection={route.connection} onBack={() => setRoute({ name: 'accounts' })} onMove={() => setRoute({ name: 'move', connection: route.connection })} />}
           {route.name === 'devices' && <DevicesScreen onBack={() => setRoute({ name: 'accounts' })} />}
+          {route.name === 'password' && <PasswordScreen onBack={() => setRoute({ name: 'accounts' })} />}
           {route.name === 'moves' && <MovesScreen onBack={() => setRoute({ name: 'accounts' })} />}
           {route.name === 'upload' && <UploadScreen onBack={() => setRoute({ name: 'accounts' })} />}
           {route.name === 'team' && <TeamScreen onBack={() => setRoute({ name: 'accounts' })} />}

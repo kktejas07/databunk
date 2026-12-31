@@ -100,6 +100,13 @@ export async function exchangeCode(code: string, nonce: string): Promise<{ acces
 export const signIn = (email: string, password: string) => authCall('/auth/login', { email, password });
 export const register = (b: { email: string; password: string; name: string; org_name: string; invite?: string }) => authCall('/auth/register', b);
 
+export const resetPassword = (code: string, password: string) => authCall('/auth/reset', { code, password });
+/** The server ends every other sign-in and hands this one new tokens. */
+export async function changePassword(current: string, next: string): Promise<void> {
+  const t = await api<{ access_token: string; refresh_token: string }>('/auth/password', { method: 'POST', body: JSON.stringify({ current, new: next }) });
+  await saveTokens({ access: t.access_token, refresh: t.refresh_token });
+}
+
 export async function inviteOnly(): Promise<boolean> {
   const r = await raw('/auth/signup', {});
   if (!r.ok) throw await readError(r);

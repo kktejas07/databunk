@@ -1,0 +1,12 @@
+Subject: Set a new Databunk password
+
+Hello {name},
+
+You asked for a new password for Databunk. Open this link and choose one:
+{link}
+
+The link works once and ends after {hours} hours. Setting a new password signs you out everywhere else.
+
+If you did not ask for this, ignore this email and tell us. Your password stays as it is.
+
+The Databunk team

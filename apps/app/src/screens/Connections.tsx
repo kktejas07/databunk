@@ -10,7 +10,7 @@ import { Body, Button, Card, Chip, ErrorText, Field, H1, Row } from '../ui';
 
 type Access = Connection['access'];
 
-export function ConnectionsScreen({ admin, onCheck, onSignOut, onTeam, onUpload, onMoves, onDevices }: { admin: boolean; onDevices: () => void; onMoves: () => void; onUpload: () => void; onCheck: (c: Connection) => void; onSignOut: () => void; onTeam: () => void }) {
+export function ConnectionsScreen({ admin, onPassword, onCheck, onSignOut, onTeam, onUpload, onMoves, onDevices }: { admin: boolean; onPassword: () => void; onDevices: () => void; onMoves: () => void; onUpload: () => void; onCheck: (c: Connection) => void; onSignOut: () => void; onTeam: () => void }) {
   const [items, setItems] = useState<Connection[] | null>(null);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +93,7 @@ export function ConnectionsScreen({ admin, onCheck, onSignOut, onTeam, onUpload,
       <Button kind="secondary" label="Your moves" onPress={onMoves} />
       <Button kind="secondary" label="Upload from this device" onPress={onUpload} />
       {admin && <Button kind="secondary" label="Team and roles" onPress={onTeam} />}
+      <Button kind="secondary" label="Change password" onPress={onPassword} />
       <Button kind="secondary" label="Sign out" onPress={onSignOut} />
     </View>
   );
