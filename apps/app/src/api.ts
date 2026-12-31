@@ -168,6 +168,9 @@ export const approveJob = (id: string) => post<{ status: string }>(`/jobs/${id}/
 export const startJob = (id: string) => post<{ status: string }>(`/jobs/${id}/start`);
 export const relayJob = (id: string, from: Connection, to: Connection, exportGoogle = false) =>
   post<RelayResult>(`/jobs/${id}/cloud/relay`, { source_connection_id: from._id, target_connection_id: to._id, confirm_server_relay: true, max_files: 200, export_google_native: exportGoogle });
+/** Files of the plan that will not be copied, a page at a time. */
+export type LeftBehind = { path: string; size: number; reason: string };
+export const leftBehind = (id: string, skip: number, limit: number) => api<{ total: number; files: LeftBehind[] }>(`/jobs/${id}/left-behind?skip=${skip}&limit=${limit}`);
 export const jobProgress = (id: string) => api<Progress>(`/jobs/${id}/progress`);
 export const finishJob = (id: string) => post<{ status: string; failed_files: number; recommendations: string[] }>(`/jobs/${id}/finish`);
 export const readReport = (id: string) => api<Report>(`/jobs/${id}/report`);

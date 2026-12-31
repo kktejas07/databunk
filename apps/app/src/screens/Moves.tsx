@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { View } from 'react-native';
 import { MoveRow, Report, cancelBackground, continueBackground, listMoves, readReport } from '../api';
 import { bytes, count, providerName } from '../format';
+import { LeftBehindCard } from '../LeftBehindCard';
 import { colors } from '../theme';
 import { Bar, Body, Button, Card, ErrorText, H1, Row } from '../ui';
 
@@ -73,6 +74,7 @@ export function MovesScreen({ onBack, readOnly, onSignOut, onPassword }: { onPas
                 <Row left={<Body muted>Skipped</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.r.totals.skip?.files ?? 0)}</Body>} />
                 <Row left={<Body muted>Failed</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.r.totals.failed?.files ?? 0)}</Body>} />
                 <Row left={<Body muted>Audit log chain</Body>} right={<Body style={{ fontWeight: '700' }}>{report.r.audit.ok ? 'Intact' : 'Check needed'}</Body>} />
+                <LeftBehindCard jobId={m.id} />
                 {report.r.failed_files.slice(0, 5).map((f) => <Body key={f.path} muted style={{ fontSize: 13 }}>{f.path}: {f.reason}</Body>)}
               </>
             )}

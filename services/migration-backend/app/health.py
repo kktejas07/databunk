@@ -11,7 +11,7 @@ from . import organize
 from .cloudcopy import RemoteFile
 
 # Idle tiers in days. A file lands in the highest tier it reaches; below `idle_days` it is "active".
-TIERS = (("1-2 years", 365), ("2-3 years", 730), ("3+ years", 1095))
+TIERS = (("Under 1 year", 0), ("1-2 years", 365), ("2-3 years", 730), ("3+ years", 1095))
 JUNK_EXT = {"tmp", "crdownload", "part", "thumb", "ds_store"}
 COPY_NOISE = re.compile(r"(\s*\(\d+\)|\s*-\s*copy(\s*\(\d+\))?|\s+copy(\s+\d+)?|^copy of\s+)", re.I)
 MAX_GROUPS = 50
@@ -85,7 +85,8 @@ def evaluate(files: list[RemoteFile], now: datetime, idle_days: int = 365, skipp
     name_groups.sort(key=lambda g: -g["total_bytes"])
 
     # 3. Idle files by age. "Last used" is the later of last-viewed (when the provider reports it) and last-modified.
-    idle = {name: {"files": 0, "bytes": 0} for name, _ in TIERS}
+    tiers = TIERS if idle_days < 365 else TIERS[1:]
+    idle = {name: {"files": 0, "bytes": 0} for name, _ in tiers}
     idle_files, by_folder = [], defaultdict(lambda: {"files": 0, "bytes": 0, "idle_bytes": 0})
     basis = {"viewed": 0, "modified": 0, "unknown": 0}
     idle_total = {"files": 0, "bytes": 0}
@@ -102,10 +103,7 @@ def evaluate(files: list[RemoteFile], now: datetime, idle_days: int = 365, skipp
         age = (now - used).days
         if age < idle_days:
             continue
-        tier = "1-2 years"
-        for name, floor in TIERS:
-            if age >= floor:
-                tier = name
+        tier = next(name for name, floor in reversed(tiers) if age >= floor)
         idle[tier]["files"] += 1
         idle[tier]["bytes"] += f.size
         idle_total["files"] += 1

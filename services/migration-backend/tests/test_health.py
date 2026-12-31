@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from conftest import auth, register
 
-from app import cloudcopy, health
+from app import cloudcopy, health, report
 from app.cloudcopy import RemoteFile
 
 NOW = datetime(2026, 12, 19, tzinfo=timezone.utc)
@@ -51,6 +51,20 @@ def test_idle_tiers_and_viewed_time_beats_old_modified_time():
     assert idle["tiers"]["3+ years"] == {"files": 1, "bytes": 4}
     assert idle["total"]["files"] == 3 and idle["basis_counts"]["viewed"] == 1
     assert "opened.txt" not in [x["path"] for x in idle["top"]]
+
+
+def test_files_unused_for_less_than_a_year_are_not_called_1_to_2_years_old():
+    files = [rf("spring.txt", b"1", modified="2026-06-01T00:00:00Z"), rf("old.txt", b"22", modified="2025-05-01T00:00:00Z")]
+    idle = health.evaluate(files, NOW, idle_days=90)["idle"]
+    assert idle["tiers"]["Under 1 year"] == {"files": 1, "bytes": 1} and idle["tiers"]["1-2 years"] == {"files": 1, "bytes": 2}
+    assert "Under 1 year" not in health.evaluate(files, NOW, idle_days=365)["idle"]["tiers"]
+
+
+def test_why_left_names_the_rule_and_the_other_copy():
+    f = {"decision": "skip", "rule": "Skip exact duplicates", "flags": {"duplicate_of": "a/x.pdf", "junk": False}}
+    assert report.why_left(f) == "Skip exact duplicates, same content as a/x.pdf"
+    assert report.why_left({"decision": "block", "rule": "No videos"}) == "Blocked by policy: No videos"
+    assert "exists only in the source" in report.why_left({"decision": "skip", "rule": "Skipped as idle (admin choice)"})
 
 
 def test_idle_setting_changes_result_and_missing_dates_are_not_idle():
@@ -113,8 +127,19 @@ async def test_admin_can_skip_idle_files_in_the_plan(client):
     assert r.status_code == 200, r.text
     assert r.json()["summary"]["idle_skipped"] == 2        # old.txt and passport.pdf (default policy allows both)
     docs = {f["path"]: f async for f in client.database.files.find({"job_id": job})}
-    assert docs["old.txt"]["decision"] == "skip" and docs["old.txt"]["rule"] == "Skipped as idle (admin choice)"
+    assert docs["old.txt"]["decision"] == "skip" and docs["old.txt"]["rule"] == report.IDLE_RULE
     assert docs["opened.txt"]["decision"] == "transfer" and docs["new.txt"]["decision"] == "transfer"
+    left = (await client.get(f"/api/jobs/{job}/left-behind", headers=auth(owner))).json()
+    assert left["total"] == 2 and [f["path"] for f in left["files"]] == ["old.txt", "passport.pdf"]
+    assert all("exists only in the source" in f["reason"] for f in left["files"])
+    second = (await client.get(f"/api/jobs/{job}/left-behind?skip=1&limit=1", headers=auth(owner))).json()
+    assert second["total"] == 2 and [f["path"] for f in second["files"]] == ["passport.pdf"]
+    stranger, _ = await register(client, "other@else.test", "other")
+    assert (await client.get(f"/api/jobs/{job}/left-behind", headers=auth(stranger))).status_code == 404
+    r = await report.build(client.database, await client.database.jobs.find_one({"_id": job}))
+    assert [f["path"] for f in r["left_behind"]] == ["old.txt", "passport.pdf"] and r["unused_not_copied"]["files"] == 2
+    assert any("2 files" in x and "exist only in the source" in x for x in r["recommendations"])
+    assert "passport.pdf" in report.render_html(r)
     # Without the option nothing is skipped as idle.
     r = await client.post(f"/api/jobs/{job}/analyze", headers=auth(owner))
     assert r.json()["summary"]["idle_skipped"] == 0
