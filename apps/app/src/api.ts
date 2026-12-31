@@ -126,7 +126,7 @@ export const s3Verify = (id: string, role_arn: string) =>
   api<Connection>(`/connections/s3/${id}/verify`, { method: 'POST', body: JSON.stringify({ role_arn }) });
 export type ServerLogin = { provider: 'sftp' | 'webdav'; access: Connection['access']; host?: string; port?: number; url?: string; username: string; password: string; base_path: string };
 export const connectServer = (b: ServerLogin) => api<Connection>('/connections/server', { method: 'POST', body: JSON.stringify(b) });
-export const disconnect = (id: string) => api<{ disconnected: boolean }>(`/connections/${id}`, { method: 'DELETE' });
+export const disconnect = (id: string) => api<{ disconnected: boolean; revoked: boolean }>(`/connections/${id}`, { method: 'DELETE' });
 export const runHealthCheck = (c: Connection, idle_days: number) =>
   api<Health>('/cloud/health-check', { method: 'POST', body: JSON.stringify({ provider: c.provider, connection_id: c._id, idle_days }) });
 

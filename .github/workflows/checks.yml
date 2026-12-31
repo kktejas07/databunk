@@ -47,6 +47,20 @@ jobs:
           docker run -d --name web -p 8081:80 databunk-web
           curl -sSf --retry 10 --retry-connrefused --retry-all-errors http://localhost:8081/ | grep -q '<div id="root">'
 
+  waitlist-api:
+    name: Waitlist server type check and tests
+    runs-on: ubuntu-latest
+    defaults:
+      run: { working-directory: apps/api }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: '22' }
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run typecheck
+      - run: npm test
+
   site:
     name: Coming-soon site, privacy and terms pages
     runs-on: ubuntu-latest

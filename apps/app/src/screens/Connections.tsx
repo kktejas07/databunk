@@ -8,6 +8,12 @@ import { providerName } from '../format';
 import { colors } from '../theme';
 import { Body, Button, Card, Chip, ErrorText, Field, H1, Row } from '../ui';
 
+/** Where people see and end an app's access themselves. */
+const ACCESS_PAGE: Record<string, string> = {
+  google_drive: 'https://myaccount.google.com/connections',
+  dropbox: 'https://www.dropbox.com/account/connected_apps',
+};
+
 type Access = Connection['access'];
 
 export function ConnectionsScreen({ admin, onPassword, onCheck, onSignOut, onTeam, onUpload, onMoves, onDevices }: { admin: boolean; onPassword: () => void; onDevices: () => void; onMoves: () => void; onUpload: () => void; onCheck: (c: Connection) => void; onSignOut: () => void; onTeam: () => void }) {
@@ -16,6 +22,7 @@ export function ConnectionsScreen({ admin, onPassword, onCheck, onSignOut, onTea
   const [error, setError] = useState<string | null>(null);
   const [access, setAccess] = useState<Access>('read');
   const [busy, setBusy] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<Connection | null>(null);
   const [picked, setPicked] = useState<ProviderInfo | null>(null);
 
   const load = useCallback(async () => {
@@ -37,8 +44,12 @@ export function ConnectionsScreen({ admin, onPassword, onCheck, onSignOut, onTea
   }
 
   async function remove(c: Connection) {
-    setBusy(c._id);
-    try { await disconnect(c._id); await load(); }
+    setBusy(c._id); setUnconfirmed(null);
+    try {
+      const { revoked } = await disconnect(c._id);
+      if (!revoked) setUnconfirmed(c);
+      await load();
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not disconnect'); }
     finally { setBusy(null); }
   }
@@ -55,6 +66,12 @@ export function ConnectionsScreen({ admin, onPassword, onCheck, onSignOut, onTea
       <H1>{admin ? 'Your cloud accounts' : 'Cloud accounts'}</H1>
       <Body muted>{admin ? 'Connect an account, then check it before you move anything.' : 'Your admins connect the accounts. Pick one to check it and plan a move.'} A check only reads file details. It never downloads, changes or deletes files.</Body>
       <ErrorText message={error} />
+      {unconfirmed && (
+        <Card>
+          <Body style={{ color: colors.warnText }}>We deleted our access to {unconfirmed.account ?? 'this account'}, but {providerName(unconfirmed.provider)} did not confirm that it ended the access too. Please remove Databunk there yourself.</Body>
+          {!!ACCESS_PAGE[unconfirmed.provider] && <Button kind="secondary" label={`Open ${providerName(unconfirmed.provider)} settings`} onPress={() => { void Linking.openURL(ACCESS_PAGE[unconfirmed.provider]!); }} />}
+        </Card>
+      )}
       {items?.length === 0 && <Body muted>{admin ? 'No accounts yet.' : 'No accounts yet. Ask an admin to connect one.'}</Body>}
       {items?.map((c) => (
         <Card key={c._id}>
