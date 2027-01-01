@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 import secrets
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -22,6 +23,7 @@ class StartIn(BaseModel):
     provider: Literal["google_drive", "onedrive", "dropbox"]
     # "read" can look and copy out; "full" is also needed to write into this account as a destination.
     access: Literal["read", "full"] = "read"
+    return_to: str | None = Field(None, max_length=300)       # where the app wants the person back: one of APP_RETURN_URLS, exactly
 
 
 def _public(c: dict) -> dict:
@@ -31,7 +33,9 @@ def _public(c: dict) -> dict:
 @router.post("/oauth/start")
 async def oauth_start(body: StartIn, user: dict = Depends(can_admin)):
     """Returns the address of the provider's own sign-in page. The app opens it; the person signs in and allows access there."""
-    return {"authorize_url": await oauth.start(get_db(), user, body.provider, body.access)}
+    if body.return_to and body.return_to not in settings.app_return_urls:
+        raise HTTPException(400, "That return address is not allowed")
+    return {"authorize_url": await oauth.start(get_db(), user, body.provider, body.access, body.return_to)}
 
 
 _PAGE = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Databunk.ai</title><body style='font-family:system-ui;max-width:420px;margin:15vh auto;padding:0 20px'><h2>{title}</h2><p>{text}</p>"
@@ -40,22 +44,31 @@ _PAGE = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=d
 @router.get("/oauth/{provider}/callback")
 async def oauth_callback(provider: str, code: str | None = Query(None), state: str | None = Query(None),
                          error: str | None = Query(None)):
-    """The provider sends the person back here. Nothing from the address is shown on the page."""
+    """The provider sends the person back here. Nothing from the address is shown on the page.
+    The app is told what happened with a short word (`connected` or `connect_error`), never with text."""
     name = oauth.by_path(provider)
     db = get_db()
-    if error or not code or not state:
-        if state:
+    st = await db.oauth_states.find_one({"_id": state, "purpose": {"$exists": False}}) if state else None
+    back = (st or {}).get("return_to") or settings.app_return_url
+
+    def done(params: dict, title: str, text: str, status: int = 200):
+        if back:
+            return RedirectResponse(f"{back}{'&' if '?' in back else '?'}{urlencode(params)}", status_code=302)
+        return HTMLResponse(_PAGE.format(title=title, text=text), status)
+
+    if error or not code or not st:
+        if st:
             await db.oauth_states.delete_one({"_id": state})
-        return HTMLResponse(_PAGE.format(title="Not connected", text="Access was not given. You can close this tab and try again."), 400)
+        if not st and not error:
+            return done({"connect_error": "expired"}, "Not connected", oauth.EXPIRED, 400)
+        return done({"connect_error": "denied"}, "Not connected", "Access was not given. You can close this tab and try again.", 400)
     try:
         conn = await oauth.finish(db, state, code)
     except HTTPException as e:
-        return HTMLResponse(_PAGE.format(title="Not connected", text=str(e.detail)), e.status_code)
+        return done({"connect_error": getattr(e, "code", "failed")}, "Not connected", str(e.detail), e.status_code)
     await audit.record(db, conn["org_id"], conn["user_id"], "cloud_connected", conn["_id"],
                        {"provider": name, "access": conn["access"], "account": conn["account"]})
-    if settings.app_return_url:
-        return RedirectResponse(f"{settings.app_return_url}{'&' if '?' in settings.app_return_url else '?'}connected={name}")
-    return HTMLResponse(_PAGE.format(title="Connected", text="You can close this tab and return to Databunk."))
+    return done({"connected": name}, "Connected", "You can close this tab and return to Databunk.")
 
 
 @router.get("/connections")

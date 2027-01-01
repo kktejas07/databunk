@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Linking, Platform, Pressable, Text, View } from 'react-native';
-import * as WebBrowser from 'expo-web-browser';
-import {
-  Connection, ProviderInfo, connectServer, disconnect, listConnections, listProviders, s3Start, s3Verify, startConnect,
-} from '../api';
+import { Connection, ProviderInfo, connectServer, disconnect, listConnections, listProviders, s3Start, s3Verify } from '../api';
+import { Connected, connectAccount } from '../connectAccount';
 import { providerName } from '../format';
-import { colors } from '../theme';
-import { Body, Button, Card, Chip, ErrorText, Field, H1, Row } from '../ui';
+import { Icon } from '../Icon';
+import { Route } from '../router';
+import { colors, fonts } from '../theme';
+import { Body, Button, Card, Columns, Confirm, Empty, ErrorText, Field, H1, H2, Loading, Note, Option, Tag, TextButton } from '../ui';
 
 /** Where people see and end an app's access themselves. */
 const ACCESS_PAGE: Record<string, string> = {
@@ -15,10 +15,13 @@ const ACCESS_PAGE: Record<string, string> = {
 };
 
 type Access = Connection['access'];
+type OAuthProvider = 'google_drive' | 'onedrive' | 'dropbox';
+const isOAuth = (c: Connection) => ['google_drive', 'onedrive', 'dropbox'].includes(c.provider);
 
-export function ConnectionsScreen({ admin, onPassword, onCheck, onSignOut, onTeam, onUpload, onMoves, onDevices }: { admin: boolean; onPassword: () => void; onDevices: () => void; onMoves: () => void; onUpload: () => void; onCheck: (c: Connection) => void; onSignOut: () => void; onTeam: () => void }) {
+/** `notice` is what happened at the provider's own page, which the person has just come back from. */
+export function ConnectionsScreen({ admin, notice, onNotice, go }: { admin: boolean; notice: Connected | null; onNotice: (n: Connected | null) => void; go: (r: Route) => void }) {
   const [items, setItems] = useState<Connection[] | null>(null);
-  const [providers, setProviders] = useState<ProviderInfo[]>([]);
+  const [providers, setProviders] = useState<ProviderInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [access, setAccess] = useState<Access>('read');
   const [busy, setBusy] = useState<string | null>(null);
@@ -26,92 +29,109 @@ export function ConnectionsScreen({ admin, onPassword, onCheck, onSignOut, onTea
   const [picked, setPicked] = useState<ProviderInfo | null>(null);
 
   const load = useCallback(async () => {
-    try { setItems(await listConnections()); setError(null); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Could not load your accounts'); }
-  }, []);
-  useEffect(() => { void load(); if (admin) listProviders().then(setProviders).catch(() => {}); }, [load, admin]);
-
-  async function signIn(p: ProviderInfo) {
-    setBusy(p.id); setError(null);
+    setError(null);
     try {
-      const { authorize_url } = await startConnect(p.id as 'google_drive' | 'onedrive' | 'dropbox', access);
-      // The provider shows its own sign-in page. We never see the password.
-      if (Platform.OS === 'web') await Linking.openURL(authorize_url);
-      else await WebBrowser.openBrowserAsync(authorize_url);
+      const [all, kinds] = await Promise.all([listConnections(), admin ? listProviders() : []]);
+      setItems(all); setProviders(kinds);
+    } catch (e) { setError(msg(e)); }
+  }, [admin]);
+  useEffect(() => { void load(); }, [load]);
+
+  /** The provider shows its own sign-in page. We never see the password. */
+  async function signIn(provider: OAuthProvider, how: Access, key: string) {
+    setBusy(key); setError(null); onNotice(null);
+    try {
+      const r = await connectAccount(provider, how);
+      if (!r) return;                 // web: this page is being left, so the button stays busy
+      onNotice(r);
       await load();
-    } catch (e) { setError(e instanceof Error ? e.message : 'Could not start sign-in'); }
-    finally { setBusy(null); }
+    } catch (e) { setError(msg(e)); }
+    setBusy(null);
   }
 
   async function remove(c: Connection) {
-    setBusy(c._id); setUnconfirmed(null);
+    setBusy(c._id); setUnconfirmed(null); onNotice(null);
     try {
       const { revoked } = await disconnect(c._id);
       if (!revoked) setUnconfirmed(c);
       await load();
     }
-    catch (e) { setError(e instanceof Error ? e.message : 'Could not disconnect'); }
+    catch (e) { setError(msg(e)); }
     finally { setBusy(null); }
   }
 
   function choose(p: ProviderInfo) {
     setError(null);
-    if (!p.available) { setPicked(p); return; }
-    if (p.kind === 'oauth') { setPicked(null); void signIn(p); return; }
-    setPicked(p);
+    if (p.kind === 'oauth') { setPicked(null); void signIn(p.id as OAuthProvider, access, p.id); } else setPicked(p);
   }
+  const ready = providers?.filter((p) => p.available) ?? [];
+  const names = (soon: boolean) => providers?.filter((p) => !p.available && (p.kind === 'device') === soon).map((p) => p.label).join(', ');
 
   return (
     <View style={{ gap: 16 }}>
-      <H1>{admin ? 'Your cloud accounts' : 'Cloud accounts'}</H1>
+      <H1>Cloud accounts</H1>
       <Body muted>{admin ? 'Connect an account, then check it before you move anything.' : 'Your admins connect the accounts. Pick one to check it and plan a move.'} A check only reads file details. It never downloads, changes or deletes files.</Body>
+      {notice && <Note tone={notice.ok ? 'good' : 'bad'}>{notice.message}</Note>}
       <ErrorText message={error} />
+      {error && !items && <Button kind="secondary" label="Try again" onPress={load} />}
       {unconfirmed && (
-        <Card>
+        <Note tone="warn">
           <Body style={{ color: colors.warnText }}>We deleted our access to {unconfirmed.account ?? 'this account'}, but {providerName(unconfirmed.provider)} did not confirm that it ended the access too. Please remove Databunk there yourself.</Body>
           {!!ACCESS_PAGE[unconfirmed.provider] && <Button kind="secondary" label={`Open ${providerName(unconfirmed.provider)} settings`} onPress={() => { void Linking.openURL(ACCESS_PAGE[unconfirmed.provider]!); }} />}
-        </Card>
+        </Note>
       )}
-      {items?.length === 0 && <Body muted>{admin ? 'No accounts yet.' : 'No accounts yet. Ask an admin to connect one.'}</Body>}
-      {items?.map((c) => (
+      {!items && !error && <Loading />}
+      {items?.length === 0 && (admin
+        ? (
+          <Card style={{ padding: 24 }}>
+            <H2>Your first move takes three steps</H2>
+            <Body>1. Connect the account your files are in. “Read only” is enough.</Body>
+            <Body>2. Connect the account they should go to, with “Read and write”.</Body>
+            <Body>3. Check the first account and plan the move. Nothing is copied until you approve the plan.</Body>
+          </Card>
+        )
+        : <Empty title="No accounts yet" text="Ask an admin of your workspace to connect one." />)}
+      <Columns>{items?.map((c) => (
         <Card key={c._id}>
-          <Row left={<><Body style={{ fontWeight: '700' }}>{providerName(c.provider)}</Body><Body muted>{c.account ?? 'Account'} · {c.access === 'full' ? 'can read and write' : 'read only'}</Body></>} />
-          {c.status === 'needs_reconnect' && <Body style={{ color: colors.warnText }}>{admin ? 'Sign-in expired. Connect the same account again below, with the same access. Your moves are kept.' : 'Sign-in expired. Ask an admin to connect it again.'}</Body>}
-          {admin && c.status === 'pending' && <Body style={{ color: colors.warnText }}>Setup not finished. Disconnect it and start again, or finish the steps in AWS.</Body>}
-          <View style={{ gap: 10 }}>
-            <Button label="Check this drive" onPress={() => onCheck(c)} disabled={c.status !== 'connected'} />
-            {admin && <Button kind="secondary" label="Disconnect" onPress={() => remove(c)} busy={busy === c._id} />}
+          <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+            <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: colors.tint, alignItems: 'center', justifyContent: 'center' }}><Icon name={isOAuth(c) ? 'cloud' : 'server'} color={colors.primary} /></View>
+            <View style={{ flex: 1 }}><H2>{c.account ?? 'Account'}</H2>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}><Body muted>{providerName(c.provider)}</Body><Tag tone={c.status === 'connected' ? 'info' : 'warn'} label={c.status === 'needs_reconnect' ? 'Sign-in ended' : c.status === 'pending' ? 'Not finished' : c.access === 'full' ? 'Read and write' : 'Read only'} /></View>
+            </View>
           </View>
+          {c.status === 'needs_reconnect' && <Body style={{ color: colors.warnText }}>{admin ? 'Sign in to the same account again to carry on. Your moves are kept.' : 'Ask an admin to sign in to it again. Your moves are kept.'}</Body>}
+          {admin && c.status === 'pending' && <Body style={{ color: colors.warnText }}>Setup not finished. Disconnect it and start again, or finish the steps in AWS.</Body>}
+          {c.status === 'connected' && <Button label="Check this drive" onPress={() => go({ name: 'check', id: c._id })} />}
+          {admin && c.status === 'needs_reconnect' && isOAuth(c) && <Button label="Sign in again" onPress={() => signIn(c.provider as OAuthProvider, c.access, c._id)} busy={busy === c._id} />}
+          {admin && <Confirm label="Disconnect" question="Disconnect this account? Databunk loses its access, so a copy from or to it cannot finish. Your files stay where they are." yes="Disconnect" onYes={() => remove(c)} busy={busy === c._id} />}
         </Card>
-      ))}
-      {admin && <Card>
-        <Body style={{ fontWeight: '700' }}>Connect a service</Body>
-        <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
-          <Chip label="Read only" on={access === 'read'} onPress={() => setAccess('read')} />
-          <Chip label="Read and write" on={access === 'full'} onPress={() => setAccess('full')} />
-        </View>
-        <Body muted>{access === 'read' ? 'Enough to check and copy out of this account.' : 'Needed to copy into this account.'}</Body>
+      ))}</Columns>
+      {admin && items && providers && <Card>
+        <H2>{items.length ? 'Connect another account' : 'Connect an account'}</H2>
+        <Body>What should Databunk be able to do there?</Body>
+        <Option title="Read only" hint="Check it, and copy files out of it." on={access === 'read'} onPress={() => setAccess('read')} />
+        <Option title="Read and write" hint="Also copy files into it. The account your files go to needs this." on={access === 'full'} onPress={() => setAccess('full')} />
+        <Body>Where is the account?</Body>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-          {providers.map((p) => (
-            <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={`Connect ${p.label}`} onPress={() => choose(p)}
-              style={{ width: '47%', minHeight: 72, padding: 12, borderRadius: 12, borderWidth: picked?.id === p.id ? 2 : 1,
-                borderColor: picked?.id === p.id ? colors.primary : colors.border, opacity: p.available ? 1 : 0.6, justifyContent: 'center' }}>
-              <Text style={{ fontWeight: '700', color: colors.text }}>{busy === p.id ? 'Opening…' : p.label}</Text>
-              <Text style={{ fontSize: 12, color: colors.muted }}>{p.available ? p.note : p.kind === 'device' ? 'Coming soon' : 'Not set up yet'}</Text>
+          {ready.map((p) => (
+            <Pressable key={p.id} accessibilityRole="button" accessibilityLabel={`Connect ${p.label}`} disabled={!!busy} onPress={() => choose(p)}
+              style={{ flexGrow: 1, flexBasis: 220, minHeight: 72, padding: 14, borderRadius: 12, borderWidth: picked?.id === p.id ? 2 : 1, flexDirection: 'row', gap: 12, alignItems: 'center',
+                borderColor: picked?.id === p.id ? colors.primary : colors.border }}>
+              <Icon name={p.kind === 'oauth' ? 'cloud' : 'server'} color={colors.primary} />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontFamily: fonts.body, fontSize: 15, fontWeight: '700', color: colors.text }}>{busy === p.id ? 'Opening…' : p.label}</Text>
+                <Text style={{ fontFamily: fonts.body, fontSize: 13, color: colors.muted }}>{p.note}</Text>
+              </View>
             </Pressable>
           ))}
         </View>
-        {picked && !picked.available && <Body muted>{picked.note}</Body>}
-        {picked?.available && picked.kind === 'aws_role' && <S3Form access={access} onDone={() => { setPicked(null); void load(); }} onError={setError} />}
-        {picked?.available && picked.kind === 'password' && <ServerForm provider={picked.id as 'sftp' | 'webdav'} access={access} onDone={() => { setPicked(null); void load(); }} onError={setError} />}
-        <Button kind="secondary" label="Refresh" onPress={load} />
+        {!!names(false) && <Body muted style={{ fontSize: 13 }}>Not set up on this server yet: {names(false)}.</Body>}
+        {!!names(true) && <Body muted style={{ fontSize: 13 }}>Coming soon: {names(true)}.</Body>}
+        {picked?.kind === 'aws_role' && <S3Form access={access} onDone={() => { setPicked(null); void load(); }} onError={setError} />}
+        {picked?.kind === 'password' && <ServerForm key={picked.id} provider={picked.id as 'sftp' | 'webdav'} access={access} onDone={() => { setPicked(null); void load(); }} onError={setError} />}
+        {picked && <ErrorText message={error} />}
       </Card>}
-      <Button kind="secondary" label="Your devices" onPress={onDevices} />
-      <Button kind="secondary" label="Your moves" onPress={onMoves} />
-      <Button kind="secondary" label="Upload from this device" onPress={onUpload} />
-      {admin && <Button kind="secondary" label="Team and roles" onPress={onTeam} />}
-      <Button kind="secondary" label="Change password" onPress={onPassword} />
-      <Button kind="secondary" label="Sign out" onPress={onSignOut} />
+      {!!items?.length && <TextButton label="Refresh" onPress={load} />}
     </View>
   );
 }
@@ -152,10 +172,10 @@ function S3Form({ access, onDone, onError }: { access: Access; onDone: () => voi
   }
   return (
     <View style={{ gap: 10 }}>
-      <Body style={{ fontWeight: '700' }}>1. Create the role in AWS</Body>
+      <H2>1. Create the role in AWS</H2>
       <Body muted>Open CloudFormation in your AWS account, choose Create stack, upload a template file and paste the text below into it. When the stack finishes, copy the RoleArn from its Outputs tab.</Body>
       <Text selectable style={{ fontFamily: Platform.OS === 'web' ? 'monospace' : undefined, fontSize: 11, color: colors.text, backgroundColor: colors.ground, padding: 10, borderRadius: 8 }}>{setup.template}</Text>
-      <Body style={{ fontWeight: '700' }}>2. Paste the role address</Body>
+      <H2>2. Paste the role address</H2>
       <Field label="RoleArn" value={arn} onChangeText={setArn} placeholder="arn:aws:iam::123456789012:role/DatabunkAccess-…" />
       <Button label="Check and connect" onPress={verify} busy={busy} disabled={arn.trim().length < 20} />
     </View>

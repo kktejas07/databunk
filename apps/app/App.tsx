@@ -1,68 +1,99 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, SafeAreaView, ScrollView, View } from 'react-native';
+import { ActivityIndicator, SafeAreaView, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
-import { Connection, Me, isAdmin, readMe, setSignedOutHandler } from './src/api';
-import { clearTokens, loadTokens } from './src/storage';
+import { Connection, Me, isAdmin, listConnections, readMe, setSignedOutHandler } from './src/api';
+import { Connected, readConnected } from './src/connectAccount';
+import { completeWebSignIn } from './src/googleSignIn';
+import { HOME, Route, useRouter } from './src/router';
+import { AccountScreen } from './src/screens/Account';
 import { ConnectionsScreen } from './src/screens/Connections';
-import { HealthScreen } from './src/screens/HealthReport';
-import { MoveScreen } from './src/screens/Move';
-import { TeamScreen } from './src/screens/Team';
 import { DevicesScreen } from './src/screens/Devices';
+import { HealthScreen, forgetChecks } from './src/screens/HealthReport';
+import { MoveScreen } from './src/screens/Move';
 import { MovesScreen } from './src/screens/Moves';
-import { UploadScreen } from './src/screens/Upload';
 import { PasswordScreen } from './src/screens/Password';
 import { SignInScreen, link } from './src/screens/SignIn';
-import { completeWebSignIn } from './src/googleSignIn';
+import { TeamScreen } from './src/screens/Team';
+import { UploadScreen } from './src/screens/Upload';
+import { Shell, allowed, menuOf } from './src/Shell';
+import { clearTokens, loadTokens } from './src/storage';
 import { colors } from './src/theme';
-import { Button, ErrorText } from './src/ui';
-
-type Route = { name: 'loading' } | { name: 'signin' } | { name: 'accounts' } | { name: 'health'; connection: Connection } | { name: 'move'; connection: Connection } | { name: 'team' } | { name: 'upload' } | { name: 'moves' } | { name: 'devices' } | { name: 'password' };
+import { Button, ErrorText, Loading } from './src/ui';
 
 export default function App() {
-  const [route, setRoute] = useState<Route>({ name: 'loading' });
-  const [notice, setNotice] = useState<string | null>(null);
-
+  const [session, setSession] = useState<'loading' | 'out' | 'in'>('loading');
+  const [signInNotice, setSignInNotice] = useState<string | null>(null);
+  const [connected, setConnected] = useState<Connected | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
+  const [uploading, setUploading] = useState<string | null>(null);
+  const { route, go, reset } = useRouter();
 
-  const signOut = useCallback(async () => { await clearTokens(); setMe(null); setRoute({ name: 'signin' }); }, []);
+  const signedOut = useCallback(() => {
+    forgetChecks(); setMe(null); setConnected(null); setUploading(null); reset(); setSession('out');
+  }, [reset]);
+  const signOut = useCallback(async () => { await clearTokens(); signedOut(); }, [signedOut]);
   useEffect(() => {
-    setSignedOutHandler(() => { setMe(null); setRoute({ name: 'signin' }); });
+    setSignedOutHandler(signedOut);
+    setConnected(readConnected());
     completeWebSignIn().then(async (back) => {
-      if (back?.ok) return setRoute({ name: 'accounts' });
-      if (back) setNotice(back.message);
-      setRoute(!link.reset && (await loadTokens()) ? { name: 'accounts' } : { name: 'signin' });
+      if (back?.ok) return setSession('in');
+      if (back) setSignInNotice(back.message);
+      setSession(!link.reset && (await loadTokens()) ? 'in' : 'out');
     });
-  }, []);
+  }, [signedOut]);
 
-  // Read again on every return to the first screen, so a changed role shows without signing out.
+  // Read again on every screen change, so a changed role shows without signing out.
   const loadMe = useCallback(() => {
     setMeError(null);
     readMe().then(setMe).catch((e) => setMeError(e instanceof Error ? e.message : 'Could not load your account'));
   }, []);
-  useEffect(() => { if (route.name === 'accounts') loadMe(); }, [route.name, loadMe]);
+  useEffect(() => { if (session === 'in') loadMe(); }, [session, route.name, loadMe]);
 
+  if (session === 'out') return <><StatusBar style="dark" /><SignInScreen notice={signInNotice} onDone={() => { setSignInNotice(null); setSession('in'); }} /></>;
+  if (session === 'loading' || !me) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.ground, justifyContent: 'center', alignItems: 'center' }}>
+        {meError
+          ? <View style={{ gap: 16, padding: 20, width: '100%', maxWidth: 480 }}><ErrorText message={meError} /><Button label="Try again" onPress={loadMe} /><Button kind="secondary" label="Sign out" onPress={signOut} /></View>
+          : <ActivityIndicator color={colors.primary} accessibilityLabel="Loading" />}
+      </SafeAreaView>
+    );
+  }
+
+  const can = allowed(me);
+  const shown: Route = can.includes(menuOf(route)) ? route : { name: can[0] };
+  const home = () => go(HOME);
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: colors.ground }}>
+    <>
       <StatusBar style="dark" />
-      <ScrollView contentContainerStyle={{ padding: 20, paddingTop: 32, alignItems: 'center' }} keyboardShouldPersistTaps="handled">
-        <View style={{ width: '100%', maxWidth: 560 }}>
-          {route.name === 'loading' && <ActivityIndicator color={colors.primary} />}
-          {route.name === 'signin' && <SignInScreen notice={notice} onDone={() => setRoute({ name: 'accounts' })} />}
-          {route.name === 'accounts' && !me && (meError
-            ? <View style={{ gap: 16 }}><ErrorText message={meError} /><Button label="Try again" onPress={loadMe} /><Button kind="secondary" label="Sign out" onPress={signOut} /></View>
-            : <ActivityIndicator color={colors.primary} />)}
-          {route.name === 'accounts' && me?.role === 'auditor' && <MovesScreen readOnly onPassword={() => setRoute({ name: 'password' })} onSignOut={signOut} />}
-          {route.name === 'accounts' && me && me.role !== 'auditor' && <ConnectionsScreen onPassword={() => setRoute({ name: 'password' })} admin={isAdmin(me.role)} onDevices={() => setRoute({ name: 'devices' })} onMoves={() => setRoute({ name: 'moves' })} onUpload={() => setRoute({ name: 'upload' })} onTeam={() => setRoute({ name: 'team' })} onCheck={(c) => setRoute({ name: 'health', connection: c })} onSignOut={signOut} />}
-          {route.name === 'health' && <HealthScreen connection={route.connection} onBack={() => setRoute({ name: 'accounts' })} onMove={() => setRoute({ name: 'move', connection: route.connection })} />}
-          {route.name === 'devices' && <DevicesScreen onBack={() => setRoute({ name: 'accounts' })} />}
-          {route.name === 'password' && <PasswordScreen onBack={() => setRoute({ name: 'accounts' })} />}
-          {route.name === 'moves' && <MovesScreen onBack={() => setRoute({ name: 'accounts' })} />}
-          {route.name === 'upload' && <UploadScreen onBack={() => setRoute({ name: 'accounts' })} />}
-          {route.name === 'team' && <TeamScreen onBack={() => setRoute({ name: 'accounts' })} />}
-          {route.name === 'move' && <MoveScreen source={route.connection} onBack={() => setRoute({ name: 'accounts' })} />}
-        </View>
-      </ScrollView>
-    </SafeAreaView>
+      <Shell me={me} route={shown} go={go} uploading={uploading}>
+        {shown.name === 'accounts' && <ConnectionsScreen admin={isAdmin(me.role)} notice={connected} onNotice={setConnected} go={go} />}
+        {shown.name === 'check' && <WithAccount key={shown.id} id={shown.id} onMissing={home}>{(c) => <HealthScreen connection={c} onBack={home} onMove={() => go({ name: 'move', id: c._id })} />}</WithAccount>}
+        {shown.name === 'move' && <WithAccount key={shown.id} id={shown.id} onMissing={home}>{(c) => <MoveScreen source={c} go={go} />}</WithAccount>}
+        {/* An upload in progress stays alive while the person looks at other screens. */}
+        {can.includes('upload') && (shown.name === 'upload' || uploading !== null) && (
+          <View style={{ display: shown.name === 'upload' ? 'flex' : 'none' }}><UploadScreen onState={setUploading} go={go} /></View>
+        )}
+        {shown.name === 'moves' && <MovesScreen readOnly={me.role === 'auditor'} go={go} />}
+        {shown.name === 'devices' && <DevicesScreen />}
+        {shown.name === 'team' && <TeamScreen me={me} />}
+        {shown.name === 'account' && <AccountScreen me={me} go={go} onSignOut={signOut} />}
+        {shown.name === 'password' && <PasswordScreen onBack={() => go({ name: 'account' })} />}
+      </Shell>
+    </>
   );
+}
+
+/** The address holds only the account's id, so the account itself is read first. */
+function WithAccount({ id, onMissing, children }: { id: string; onMissing: () => void; children: (c: Connection) => React.ReactNode }) {
+  const [account, setAccount] = useState<Connection | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    listConnections()
+      .then((all) => { const c = all.find((x) => x._id === id); if (c) setAccount(c); else setError('This account is not connected any more.'); })
+      .catch((e) => setError(e instanceof Error ? e.message : 'Could not load the account'));
+  }, [id]);
+  if (error) return <View style={{ gap: 16 }}><ErrorText message={error} /><Button label="Go to cloud accounts" onPress={onMissing} /></View>;
+  return account ? <>{children(account)}</> : <Loading />;
 }

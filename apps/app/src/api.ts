@@ -37,10 +37,12 @@ let onSignedOut: () => void = () => {};
 export const setSignedOutHandler = (fn: () => void) => { onSignedOut = fn; };
 
 async function raw(path: string, init: RequestInit, access?: string): Promise<Response> {
-  return fetch(`${API_URL}/api${path}`, {
+  const request = fetch(`${API_URL}/api${path}`, {
     ...init,
     headers: { 'Content-Type': 'application/json', ...(access ? { Authorization: `Bearer ${access}` } : {}), ...(init.headers ?? {}) },
   });
+  // The browser's own words here are "Failed to fetch".
+  return request.catch(() => { throw new Error('Could not reach Databunk. Check your internet connection and try again.'); });
 }
 
 async function readError(r: Response): Promise<ApiError> {
@@ -61,6 +63,7 @@ function renewTokens(refused: string): Promise<string> {
     const t = await loadTokens();
     if (t && t.access !== refused) return t.access;          // another request already renewed
     const rr = t && await raw('/auth/refresh', { method: 'POST', body: JSON.stringify({ refresh_token: t.refresh }) });
+    if (rr && rr.status >= 500) throw await readError(rr);     // the server has a problem: that is no reason to sign the person out
     if (!rr || !rr.ok) { await clearTokens(); onSignedOut(); throw new ApiError(401, 'Please sign in again'); }
     const n = await rr.json();
     await saveTokens({ access: n.access_token, refresh: n.refresh_token });
@@ -114,8 +117,8 @@ export async function inviteOnly(): Promise<boolean> {
 }
 
 export const listConnections = () => api<Connection[]>('/connections');
-export const startConnect = (provider: 'google_drive' | 'onedrive' | 'dropbox', access: Connection['access']) =>
-  api<{ authorize_url: string }>('/oauth/start', { method: 'POST', body: JSON.stringify({ provider, access }) });
+export const startConnect = (provider: 'google_drive' | 'onedrive' | 'dropbox', access: Connection['access'], return_to: string) =>
+  api<{ authorize_url: string }>('/oauth/start', { method: 'POST', body: JSON.stringify({ provider, access, return_to }) });
 
 // ---- What can be connected, and the non-sign-in ways to connect ----
 export type ProviderInfo = { id: string; label: string; kind: 'oauth' | 'aws_role' | 'password' | 'device'; available: boolean; note: string };

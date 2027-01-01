@@ -6,8 +6,8 @@ import {
 } from '../api';
 import { bytes, count, providerName } from '../format';
 import { LeftBehindCard } from '../LeftBehindCard';
-import { colors } from '../theme';
-import { Bar, Body, Button, Card, Chip, ErrorText, H1, Row } from '../ui';
+import { Route } from '../router';
+import { Bar, Body, Button, Card, Columns, ErrorText, Fact, H1, H2, Headline, Loading, Note, Option, Row, Steps, TextButton } from '../ui';
 
 const stoppedWord = (b: BgRun | null) => (b?.status === 'cancelled' ? 'Stopped' : b?.status === 'failed' ? 'The copy stopped' : b?.status === 'interrupted' ? 'The copy was interrupted' : null);
 
@@ -16,7 +16,7 @@ const LAYOUTS: { id: Layout; label: string; hint: string }[] = [
   { id: 'by_type', label: 'By file type', hint: 'Documents, Photos, Videos and so on.' },
   { id: 'by_type_year', label: 'By type and year', hint: 'Documents / 2024 / file.pdf' },
 ];
-const IDLE = [{ label: 'Move everything', days: 0 }, { label: 'Skip unused 1 year', days: 365 }, { label: 'Skip unused 2 years', days: 730 }];
+const IDLE = [{ label: 'Move everything', days: 0 }, { label: 'Skip files not used for 1 year', days: 365 }, { label: 'Skip files not used for 2 years', days: 730 }];
 
 type Stage = 'setup' | 'preparing' | 'plan' | 'moving' | 'done';
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
@@ -25,10 +25,10 @@ function LeftOutCard({ rows }: { rows: LeftOut[] }) {
   if (rows.length === 0) return null;
   return (
     <Card>
-      <Body style={{ fontWeight: '700' }}>Cannot be moved</Body>
+      <H2>Cannot be moved</H2>
       {rows.map((r) => (
         <View key={r.reason} style={{ gap: 2 }}>
-          <Row left={<Body muted>{r.reason}</Body>} right={<Body style={{ fontWeight: '700' }}>{count(r.files)}</Body>} />
+          <Fact name={r.reason} value={`${count(r.files)}`} />
           <Body muted style={{ fontSize: 13 }}>{r.examples.slice(0, 5).join(', ')}{r.files > Math.min(5, r.examples.length) ? ', and more' : ''}</Body>
         </View>
       ))}
@@ -37,9 +37,9 @@ function LeftOutCard({ rows }: { rows: LeftOut[] }) {
   );
 }
 
-export function MoveScreen({ source, onBack }: { source: Connection; onBack: () => void }) {
+export function MoveScreen({ source, go }: { source: Connection; go: (r: Route) => void }) {
   const [stage, setStage] = useState<Stage>('setup');
-  const [targets, setTargets] = useState<Connection[]>([]);
+  const [targets, setTargets] = useState<Connection[] | null>(null);
   const [target, setTarget] = useState<Connection | null>(null);
   const [layout, setLayout] = useState<Layout>('keep');
   const [idle, setIdle] = useState(0);
@@ -59,8 +59,12 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
 
   useEffect(() => {
     listConnections()
-      .then((all) => setTargets(all.filter((c) => c._id !== source._id && c.access === 'full' && c.status === 'connected')))
-      .catch((e) => setError(msg(e)));
+      .then((all) => {
+        const fit = all.filter((c) => c._id !== source._id && c.access === 'full' && c.status === 'connected');
+        setTargets(fit);
+        if (fit.length === 1) setTarget(fit[0]);
+      })
+      .catch((e) => { setTargets([]); setError(msg(e)); });
   }, [source._id]);
 
   async function prepare() {
@@ -128,68 +132,65 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
 
   return (
     <View style={{ gap: 16 }}>
-      {stage !== 'moving' && <Button kind="secondary" label="Back" onPress={onBack} />}
+      <TextButton icon="back" label="Cloud accounts" onPress={() => go({ name: 'accounts' })} />
       <H1>Move files</H1>
       <Body muted>From {providerName(source.provider)} {source.account ?? ''}. Your source files are never changed or deleted.</Body>
+      <Steps names={['Choose', 'Review', 'Copy', 'Done']} at={{ setup: 0, preparing: 0, plan: 1, moving: 2, done: 4 }[stage]} />
       <ErrorText message={error} />
 
       {stage === 'setup' && (
         <>
+          <Columns>
           <Card>
-            <Body style={{ fontWeight: '700' }}>Move to</Body>
-            {targets.length === 0 && <Body muted>This needs a second account that was connected with full access, so that files can be written into it.</Body>}
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {targets.map((c) => <Chip key={c._id} label={`${providerName(c.provider)} ${c.account ?? ''}`} on={target?._id === c._id} onPress={() => setTarget(c)} />)}
-            </View>
+            <H2>Move to</H2>
+            {!targets && <Loading />}
+            {targets?.length === 0 && (
+              <>
+                <Body muted>Files need a second account to go to, connected with “Read and write”. There is none yet.</Body>
+                <Button kind="secondary" label="Go to cloud accounts" onPress={() => go({ name: 'accounts' })} />
+              </>
+            )}
+            {targets?.map((c) => <Option key={c._id} title={c.account ?? providerName(c.provider)} hint={providerName(c.provider)} on={target?._id === c._id} onPress={() => setTarget(c)} />)}
           </Card>
           <Card>
-            <Body style={{ fontWeight: '700' }}>Folders at the destination</Body>
-            {LAYOUTS.map((l) => (
-              <View key={l.id} style={{ gap: 2 }}>
-                <Chip label={l.label} on={layout === l.id} onPress={() => setLayout(l.id)} />
-                {layout === l.id && <Body muted style={{ fontSize: 13 }}>{l.hint}</Body>}
-              </View>
-            ))}
+            <H2>Folders at the destination</H2>
+            {LAYOUTS.map((l) => <Option key={l.id} title={l.label} hint={l.hint} on={layout === l.id} onPress={() => setLayout(l.id)} />)}
           </Card>
           <Card>
-            <Body style={{ fontWeight: '700' }}>Unused files</Body>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {IDLE.map((c) => <Chip key={c.days} label={c.label} on={idle === c.days} onPress={() => setIdle(c.days)} />)}
-            </View>
+            <H2>Unused files</H2>
+            {IDLE.map((c) => <Option key={c.days} title={c.label} on={idle === c.days} onPress={() => setIdle(c.days)} />)}
             <Body muted style={{ fontSize: 13 }}>Exact duplicates and junk files are skipped by the default policy. You review the plan before anything moves.</Body>
           </Card>
           {source.provider === 'google_drive' && (
             <Card>
-              <Body style={{ fontWeight: '700' }}>Google Docs, Sheets and Slides</Body>
-              <Chip label="Also convert them to Word, Excel and PowerPoint" on={exportGoogle} onPress={() => setExportGoogle(!exportGoogle)} />
+              <H2>Google Docs, Sheets and Slides</H2>
+              <Option multiple title="Also convert them to Word, Excel and PowerPoint" on={exportGoogle} onPress={() => setExportGoogle(!exportGoogle)} />
               <Body muted style={{ fontSize: 13 }}>Experimental. Google files are not real files, so they are skipped unless you turn this on. The converted copies are checked, and any that do not match are reported as failed. The originals stay untouched.</Body>
             </Card>
           )}
+          </Columns>
           {needsHashing(source.provider) && <Body muted style={{ fontSize: 13 }}>{providerName(source.provider)} gives no file checksums, so each file is read once to make one before the plan. Large sources take longer to plan.</Body>}
           <Button label="Build the plan" onPress={prepare} disabled={!target} />
         </>
       )}
 
-      {stage === 'preparing' && <Body muted>Reading your files and building the plan. A large drive can take a few minutes. Nothing is copied yet.</Body>}
+      {stage === 'preparing' && <Card><H2>Building the plan</H2><Loading text="Reading your files. A large drive can take a few minutes, so keep this screen open. Nothing is copied yet." /></Card>}
 
       {stage === 'plan' && plan && target && (
         <>
-          <View style={{ backgroundColor: colors.ink, borderRadius: 18, padding: 20, gap: 4 }}>
-            <Body style={{ color: colors.onInkMuted, fontSize: 13 }}>Ready to move to {providerName(target.provider)} {target.account ?? ''}</Body>
-            <Body style={{ color: colors.white, fontSize: 32, lineHeight: 38, fontWeight: '700' }}>{bytes(transfer.bytes)}</Body>
-            <Body style={{ color: colors.onInkMuted }}>{count(transfer.files)} files</Body>
-          </View>
+          <Headline over={`Ready to move to ${providerName(target.provider)} ${target.account ?? ''}`} value={bytes(transfer.bytes)} under={`${count(transfer.files)} files`} />
           <Card>
-            <Row left={<Body muted>Will be skipped</Body>} right={<Body style={{ fontWeight: '700' }}>{count(skipped.files)} · {bytes(skipped.bytes)}</Body>} />
-            <Row left={<Body muted>Skipped as unused</Body>} right={<Body style={{ fontWeight: '700' }}>{count(plan.summary.idle_skipped)}</Body>} />
-            <Row left={<Body muted>Blocked by policy</Body>} right={<Body style={{ fontWeight: '700' }}>{count(plan.summary.block?.files ?? 0)}</Body>} />
-            <Row left={<Body muted>Renamed to avoid a name clash</Body>} right={<Body style={{ fontWeight: '700' }}>{count(clashes)}</Body>} />
+            <Fact name="Will be skipped" value={`${count(skipped.files)} · ${bytes(skipped.bytes)}`} />
+            <Fact name="Skipped as unused" value={`${count(plan.summary.idle_skipped)}`} />
+            <Fact name="Blocked by policy" value={`${count(plan.summary.block?.files ?? 0)}`} />
+            <Fact name="Renamed to avoid a name clash" value={`${count(clashes)}`} />
           </Card>
           {jobId && <LeftBehindCard jobId={jobId} />}
           <LeftOutCard rows={leftOut} />
-          {plan.preflight.map((i) => <Body key={i.code} style={{ color: i.blocking ? colors.danger : colors.muted }}>{i.message}</Body>)}
+          {plan.preflight.map((i) => <Note key={i.code} tone={i.blocking ? 'bad' : 'info'}>{i.message}</Note>)}
           <Body muted style={{ fontSize: 13 }}>File contents pass through the Databunk server while they are copied. They are not stored there, and each file is checked by SHA-256 after it arrives.</Body>
           <Button label={`Approve and move ${count(transfer.files)} files`} onPress={move} busy={busy} disabled={!!blockedIssue || transfer.files === 0} />
+          <Button kind="secondary" label="Change my choices" onPress={() => { setError(null); setStage('setup'); }} disabled={busy} />
         </>
       )}
 
@@ -200,13 +201,13 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
           <Body muted>{count(progress?.pending.files ?? 0)} left · {count(progress?.failed.files ?? 0)} failed</Body>
           {(bg?.status === 'running' || bg?.status === 'paused_quota') && (
             <>
-              <Body muted>{bg.status === 'paused_quota' ? 'The cloud provider asked us to slow down. The copy resumes by itself. ' : ''}The copy runs on the Databunk server, so you can close this app. Come back to check it, or stop it here.</Body>
+              <Body muted>{bg.status === 'paused_quota' ? 'The cloud provider asked us to slow down. The copy resumes by itself. ' : ''}The copy runs on the Databunk server, so you can close this page. Find it again under Moves, or stop it here.</Body>
               <Button kind="secondary" label="Stop copying" onPress={() => run(async () => { await cancelBackground(jobId!); })} busy={busy} />
             </>
           )}
           {bg && ['failed', 'cancelled', 'interrupted'].includes(bg.status) && (
             <>
-              {bg.error && <Body style={{ color: colors.danger }}>{bg.error}</Body>}
+              <ErrorText message={bg.error ?? null} />
               <Body muted>{bg.status === 'interrupted' ? 'The server restarted. ' : ''}Files already verified stay verified. Continuing only copies what is left.</Body>
               <Button label="Continue" onPress={() => run(startCopy)} busy={busy} />
             </>
@@ -217,16 +218,16 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
       {stage === 'done' && report && (
         <>
           <Card>
-            <Body style={{ fontWeight: '700' }}>Finished</Body>
-            <Row left={<Body muted>Verified at the destination</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.totals.verified?.files ?? 0)} · {bytes(report.totals.verified?.bytes ?? 0)}</Body>} />
-            <Row left={<Body muted>Skipped</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.totals.skip?.files ?? 0)}</Body>} />
-            <Row left={<Body muted>Failed</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.totals.failed?.files ?? 0)}</Body>} />
-            <Row left={<Body muted>Files whose checksum differed</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.verification.hash_mismatches)}</Body>} />
-            <Row left={<Body muted>Audit log chain</Body>} right={<Body style={{ fontWeight: '700' }}>{report.audit.ok ? 'Intact' : 'Check needed'}</Body>} />
+            <H2>Finished</H2>
+            <Fact name="Verified at the destination" value={`${count(report.totals.verified?.files ?? 0)} · ${bytes(report.totals.verified?.bytes ?? 0)}`} />
+            <Fact name="Skipped" value={`${count(report.totals.skip?.files ?? 0)}`} />
+            <Fact name="Failed" value={`${count(report.totals.failed?.files ?? 0)}`} />
+            <Fact name="Files whose checksum differed" value={`${count(report.verification.hash_mismatches)}`} />
+            <Fact name="Audit log chain" value={`${report.audit.ok ? 'Intact' : 'Check needed'}`} />
           </Card>
           {report.failed_files.length > 0 && (
             <Card>
-              <Body style={{ fontWeight: '700' }}>Files that did not copy</Body>
+              <H2>Files that did not copy</H2>
               {report.failed_files.slice(0, 10).map((f) => <Row key={f.path} left={<><Body style={{ fontWeight: '600' }}>{f.path}</Body><Body muted style={{ fontSize: 13 }}>{f.reason}</Body></>} />)}
             </Card>
           )}
@@ -234,12 +235,12 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
           <LeftOutCard rows={report.left_out ?? []} />
           {report.recommendations.length > 0 && (
             <Card>
-              <Body style={{ fontWeight: '700' }}>What to do next</Body>
+              <H2>What to do next</H2>
               {report.recommendations.map((r) => <Body key={r} muted>{r}</Body>)}
             </Card>
           )}
           <Body muted style={{ fontSize: 13 }}>Your source files are untouched. Check the destination before you remove anything from the source.</Body>
-          <Button label="Done" onPress={onBack} />
+          <Button label="See all moves" onPress={() => go({ name: 'moves' })} />
         </>
       )}
     </View>

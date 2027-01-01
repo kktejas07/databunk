@@ -17,6 +17,10 @@ export const colors = {
   warnBorder: '#F0C58A',
   warnText: '#7A4100',
   danger: '#B42318',
+  dangerBg: '#FDEEEC',
+  good: '#0B6B43',
+  goodBg: '#E6F5EC',
+  tint: '#EEF0FE',
   white: '#FFFFFF',
 };
 

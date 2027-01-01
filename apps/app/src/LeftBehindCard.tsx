@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { View } from 'react-native';
 import { LeftBehind, leftBehind } from './api';
 import { bytes, count } from './format';
-import { Body, Button, Card, ErrorText } from './ui';
+import { Body, Button, Card, ErrorText, H2 } from './ui';
 
 /** Names the files the plan leaves behind, so nobody finds out later. Ten at first, then 100 at a time. */
 export function LeftBehindCard({ jobId }: { jobId: string }) {
@@ -25,7 +25,7 @@ export function LeftBehindCard({ jobId }: { jobId: string }) {
   if (total === 0 && !error) return null;
   return (
     <Card>
-      <Body style={{ fontWeight: '700' }}>Files left behind ({count(total)})</Body>
+      <H2>Files left behind ({count(total)})</H2>
       <Body muted style={{ fontSize: 13 }}>These are not copied. They stay where they are.</Body>
       {files.map((f) => (
         <View key={f.path} style={{ gap: 2 }}>

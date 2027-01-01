@@ -4,7 +4,7 @@
     "slug": "databunk-app",
     "version": "1.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "light",
     "backgroundColor": "#12142B",
     "primaryColor": "#8B9CFF",
     "scheme": "databunk",

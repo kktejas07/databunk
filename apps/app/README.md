@@ -27,8 +27,7 @@ npm run typecheck
 | `OAUTH_REDIRECT_BASE` | Public address of the API, e.g. `https://databunk-api.studentalumni.ai` |
 | `TOKEN_ENC_KEY` | Key that encrypts saved refresh tokens: `python -c "from cryptography.fernet import Fernet as F;print(F.generate_key().decode())"` |
 | `CORS_ORIGINS` | Web origins allowed to call the API, comma separated (web build only) |
-| `APP_RETURN_URLS` | Exact addresses Google sign-in may send people back to, comma separated: the web app address with a trailing slash (e.g. `https://app.studentalumni.ai/`) and `databunk://auth` for phones |
-| `APP_RETURN_URL` | Optional: where to send people after sign-in (for example the app's address) |
+| `APP_RETURN_URLS` | Exact addresses people may be sent back to after signing in with Google or connecting a cloud account, comma separated: the web app address with a trailing slash (e.g. `https://app.studentalumni.ai/`) and `databunk://auth` for phones |
 
 Redirect addresses to register with the providers (Google needs both, because signing in and connecting Drive are separate steps):
 - `<OAUTH_REDIRECT_BASE>/api/auth/google/callback` (sign in with Google)
@@ -36,7 +35,7 @@ Redirect addresses to register with the providers (Google needs both, because si
 - `<OAUTH_REDIRECT_BASE>/api/oauth/microsoft/callback` (connect OneDrive)
 
 Sign in with Google needs only the basic profile and email permissions, which Google does not review as strictly as Drive access.
-Add people first (Team and roles, or `POST /api/org/users` with no password); only those emails can sign in with Google.
+Add people first (Team, or `POST /api/org/users` with no password); only those emails can sign in with Google.
 
 ## Not covered by tests yet
 Checked in a browser against the real backend with a simulated Google and Drive. Not run on a phone, and not against real Google or Microsoft.

@@ -7,13 +7,13 @@ import {
 import { bytes, count, providerName } from '../format';
 import { LocalFile, hashFile, pickFiles } from '../localFiles';
 import { LeftBehindCard } from '../LeftBehindCard';
-import { colors } from '../theme';
-import { Bar, Body, Button, Card, Chip, ErrorText, H1, Row } from '../ui';
+import { Route } from '../router';
+import { Bar, Body, Button, Card, Columns, ErrorText, Fact, H1, H2, Headline, Loading, Note, Option, Row, Steps } from '../ui';
 
-const LAYOUTS: { id: Layout; label: string }[] = [
-  { id: 'keep', label: 'Keep my folders' },
-  { id: 'by_type', label: 'By file type' },
-  { id: 'by_type_year', label: 'By type and year' },
+const LAYOUTS: { id: Layout; label: string; hint: string }[] = [
+  { id: 'keep', label: 'Keep my folders', hint: 'Same folders as on this device.' },
+  { id: 'by_type', label: 'By file type', hint: 'Documents, Photos, Videos and so on.' },
+  { id: 'by_type_year', label: 'By type and year', hint: 'Documents / 2024 / file.pdf' },
 ];
 
 type Stage = 'setup' | 'preparing' | 'plan' | 'sending' | 'done';
@@ -43,9 +43,10 @@ async function sendFile(jobId: string, fileId: string, f: LocalFile, chunks: num
   return 'failed';
 }
 
-export function UploadScreen({ onBack }: { onBack: () => void }) {
+/** `onState` tells the menu how far an upload is, and null when there is nothing to lose by leaving. */
+export function UploadScreen({ onState, go }: { onState: (s: string | null) => void; go: (r: Route) => void }) {
   const [stage, setStage] = useState<Stage>('setup');
-  const [targets, setTargets] = useState<Connection[]>([]);
+  const [targets, setTargets] = useState<Connection[] | null>(null);
   const [target, setTarget] = useState<Connection | null>(null);
   const [layout, setLayout] = useState<Layout>('keep');
   const [files, setFiles] = useState<LocalFile[]>([]);
@@ -62,9 +63,24 @@ export function UploadScreen({ onBack }: { onBack: () => void }) {
   const total = files.reduce((n, f) => n + f.size, 0);
 
   useEffect(() => {
-    listConnections().then((all) => setTargets(all.filter((c) => c.access === 'full' && c.status === 'connected'))).catch((e) => setError(msg(e)));
+    listConnections().then((all) => {
+      const fit = all.filter((c) => c.access === 'full' && c.status === 'connected');
+      setTargets(fit);
+      if (fit.length === 1) setTarget(fit[0]);
+    }).catch((e) => { setTargets([]); setError(msg(e)); });
     return () => { stop.current = true; };
   }, []);
+
+  const state = stage === 'setup' ? null : stage === 'sending' ? (paused ? 'paused' : `${progress?.percent ?? 0}%`) : stage === 'done' ? 'done' : stage === 'preparing' ? 'checking' : 'ready';
+  useEffect(() => { onState(state); }, [state, onState]);
+  // Closing the tab would stop these, so the browser asks first.
+  const atRisk = stage === 'preparing' || (stage === 'sending' && !paused);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !atRisk) return;
+    const ask = (e: BeforeUnloadEvent) => { e.preventDefault(); };
+    window.addEventListener('beforeunload', ask);
+    return () => window.removeEventListener('beforeunload', ask);
+  }, [atRisk]);
 
   async function choose(folder: boolean) {
     setError(null);
@@ -126,39 +142,43 @@ export function UploadScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <View style={{ gap: 16 }}>
-      {stage !== 'sending' && <Button kind="secondary" label="Back" onPress={onBack} />}
-      <H1>Upload from this device</H1>
+      <H1>Upload files</H1>
       <Body muted>Files are read on this {Platform.OS === 'web' ? 'computer' : 'phone'} and a checksum is made for each one before anything is sent. Nothing on this device is changed or deleted.</Body>
+      <Steps names={['Choose', 'Review', 'Upload', 'Done']} at={{ setup: 0, preparing: 0, plan: 1, sending: 2, done: 4 }[stage]} />
       <ErrorText message={error} />
 
       {stage === 'setup' && (
         <>
+          <Columns>
           <Card>
-            <Body style={{ fontWeight: '700' }}>Upload to</Body>
-            {targets.length === 0 && <Body muted>This needs an account that was connected with full access, so that files can be written into it.</Body>}
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {targets.map((c) => <Chip key={c._id} label={`${providerName(c.provider)} ${c.account ?? ''}`} on={target?._id === c._id} onPress={() => setTarget(c)} />)}
-            </View>
+            <H2>Upload to</H2>
+            {!targets && <Loading />}
+            {targets?.length === 0 && (
+              <>
+                <Body muted>This needs an account connected with “Read and write”, so that files can be put into it. There is none yet.</Body>
+                <Button kind="secondary" label="Go to cloud accounts" onPress={() => go({ name: 'accounts' })} />
+              </>
+            )}
+            {targets?.map((c) => <Option key={c._id} title={c.account ?? providerName(c.provider)} hint={providerName(c.provider)} on={target?._id === c._id} onPress={() => setTarget(c)} />)}
           </Card>
           <Card>
-            <Body style={{ fontWeight: '700' }}>Files</Body>
+            <H2>Files</H2>
             <Body muted>{files.length ? `${count(files.length)} files · ${bytes(total)} picked` : 'Nothing picked yet.'}</Body>
             <Button kind="secondary" label="Pick files" onPress={() => choose(false)} />
             {Platform.OS === 'web' && <Button kind="secondary" label="Pick a folder" onPress={() => choose(true)} />}
           </Card>
           <Card>
-            <Body style={{ fontWeight: '700' }}>Folders at the destination</Body>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {LAYOUTS.map((l) => <Chip key={l.id} label={l.label} on={layout === l.id} onPress={() => setLayout(l.id)} />)}
-            </View>
+            <H2>Folders at the destination</H2>
+            {LAYOUTS.map((l) => <Option key={l.id} title={l.label} hint={l.hint} on={layout === l.id} onPress={() => setLayout(l.id)} />)}
           </Card>
+          </Columns>
           <Button label="Build the plan" onPress={prepare} disabled={!target || files.length === 0} />
         </>
       )}
 
       {stage === 'preparing' && (
         <Card>
-          <Body style={{ fontWeight: '700' }}>Checking your files</Body>
+          <H2>Checking your files</H2>
           <Bar label="Checksums" detail={`${bytes(hashed)} of ${bytes(total)}`} pct={total ? Math.min(100, Math.round((hashed / total) * 100)) : 100} />
           <Body muted>Nothing is sent yet.</Body>
         </Card>
@@ -166,19 +186,16 @@ export function UploadScreen({ onBack }: { onBack: () => void }) {
 
       {stage === 'plan' && plan && target && (
         <>
-          <View style={{ backgroundColor: colors.ink, borderRadius: 18, padding: 20, gap: 4 }}>
-            <Body style={{ color: colors.onInkMuted, fontSize: 13 }}>Ready to upload to {providerName(target.provider)} {target.account ?? ''}</Body>
-            <Body style={{ color: colors.white, fontSize: 32, lineHeight: 38, fontWeight: '700' }}>{bytes(transfer.bytes)}</Body>
-            <Body style={{ color: colors.onInkMuted }}>{count(transfer.files)} files</Body>
-          </View>
+          <Headline over={`Ready to upload to ${providerName(target.provider)} ${target.account ?? ''}`} value={bytes(transfer.bytes)} under={`${count(transfer.files)} files`} />
           <Card>
-            <Row left={<Body muted>Will be skipped</Body>} right={<Body style={{ fontWeight: '700' }}>{count(skipped.files)} · {bytes(skipped.bytes)}</Body>} />
-            <Row left={<Body muted>Blocked by policy</Body>} right={<Body style={{ fontWeight: '700' }}>{count(plan.summary.block?.files ?? 0)}</Body>} />
+            <Fact name="Will be skipped" value={`${count(skipped.files)} · ${bytes(skipped.bytes)}`} />
+            <Fact name="Blocked by policy" value={`${count(plan.summary.block?.files ?? 0)}`} />
           </Card>
           {jobId && <LeftBehindCard jobId={jobId} />}
-          {plan.preflight.map((i) => <Body key={i.code} style={{ color: i.blocking ? colors.danger : colors.muted }}>{i.message}</Body>)}
-          <Body muted style={{ fontSize: 13 }}>File contents pass through the Databunk server while they are uploaded. They are not stored there, and each file is checked by SHA-256 after it arrives. Keep this screen open until it finishes.</Body>
+          {plan.preflight.map((i) => <Note key={i.code} tone={i.blocking ? 'bad' : 'info'}>{i.message}</Note>)}
+          <Body muted style={{ fontSize: 13 }}>File contents pass through the Databunk server while they are uploaded. They are not stored there, and each file is checked by SHA-256 after it arrives. Keep Databunk open until it finishes.</Body>
           <Button label={`Approve and upload ${count(transfer.files)} files`} onPress={() => upload(true)} busy={busy} disabled={!!blockedIssue || transfer.files === 0} />
+          <Button kind="secondary" label="Change my choices" onPress={() => { setError(null); setStage('setup'); }} disabled={busy} />
         </>
       )}
 
@@ -189,7 +206,7 @@ export function UploadScreen({ onBack }: { onBack: () => void }) {
           <Body muted>{bytes(sentBytes)} sent this session · {count(progress?.failed.files ?? 0)} failed</Body>
           {!paused && (
             <>
-              <Body muted>Keep this screen open. Closing it pauses the upload.</Body>
+              <Body muted>You can look at other screens, but keep Databunk open. Closing it pauses the upload.</Body>
               <Button kind="secondary" label="Pause" onPress={() => { stop.current = true; }} />
             </>
           )}
@@ -200,21 +217,24 @@ export function UploadScreen({ onBack }: { onBack: () => void }) {
       {stage === 'done' && report && (
         <>
           <Card>
-            <Body style={{ fontWeight: '700' }}>Finished</Body>
-            <Row left={<Body muted>Verified at the destination</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.totals.verified?.files ?? 0)} · {bytes(report.totals.verified?.bytes ?? 0)}</Body>} />
-            <Row left={<Body muted>Skipped</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.totals.skip?.files ?? 0)}</Body>} />
-            <Row left={<Body muted>Failed</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.totals.failed?.files ?? 0)}</Body>} />
-            <Row left={<Body muted>Audit log chain</Body>} right={<Body style={{ fontWeight: '700' }}>{report.audit.ok ? 'Intact' : 'Check needed'}</Body>} />
+            <H2>Finished</H2>
+            <Fact name="Verified at the destination" value={`${count(report.totals.verified?.files ?? 0)} · ${bytes(report.totals.verified?.bytes ?? 0)}`} />
+            <Fact name="Skipped" value={`${count(report.totals.skip?.files ?? 0)}`} />
+            <Fact name="Failed" value={`${count(report.totals.failed?.files ?? 0)}`} />
+            <Fact name="Audit log chain" value={`${report.audit.ok ? 'Intact' : 'Check needed'}`} />
           </Card>
           {report.failed_files.length > 0 && (
             <Card>
-              <Body style={{ fontWeight: '700' }}>Files that did not upload</Body>
+              <H2>Files that did not upload</H2>
               {report.failed_files.slice(0, 10).map((f) => <Row key={f.path} left={<><Body style={{ fontWeight: '600' }}>{f.path}</Body><Body muted style={{ fontSize: 13 }}>{f.reason}</Body></>} />)}
             </Card>
           )}
           {jobId && <LeftBehindCard jobId={jobId} />}
           <Body muted style={{ fontSize: 13 }}>The files on this device are untouched.</Body>
-          <Button label="Done" onPress={onBack} />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+            <Button label="Upload more files" onPress={() => { setStage('setup'); setFiles([]); setPlan(null); setReport(null); setProgress(null); setSentBytes(0); }} />
+            <Button kind="secondary" label="See all moves" onPress={() => { onState(null); go({ name: 'moves' }); }} />
+          </View>
         </>
       )}
     </View>
