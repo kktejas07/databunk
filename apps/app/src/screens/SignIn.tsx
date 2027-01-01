@@ -1,9 +1,11 @@
-import { useEffect, useState } from 'react';
-import { Linking, Platform, Text, View } from 'react-native';
+import { ReactNode, useEffect, useState } from 'react';
+import { Linking, Platform, SafeAreaView, ScrollView, Text, View } from 'react-native';
 import { inviteOnly, register, resetPassword, signIn } from '../api';
 import { continueWithGoogle } from '../googleSignIn';
-import { colors } from '../theme';
-import { Body, Button, ErrorText, Field, H1 } from '../ui';
+import { BrandMark } from '../BrandMark';
+import { Icon } from '../Icon';
+import { colors, fonts } from '../theme';
+import { Body, Button, ErrorText, Field, H1, TextButton, useWide } from '../ui';
 
 // The public site with the privacy and terms pages, for example https://databunk.example. Links show only when it is set.
 const SITE = process.env.EXPO_PUBLIC_SITE_URL?.replace(/\/$/, '');
@@ -59,9 +61,9 @@ export function SignInScreen({ onDone, notice }: { onDone: () => void; notice?: 
   }
 
   return (
-    <View style={{ gap: 16 }}>
+    <Welcome>
       <H1>{mode === 'in' ? 'Welcome back' : mode === 'reset' ? 'Set a new password' : 'Create your workspace'}</H1>
-      <Body muted>Move data between devices and clouds, safely.</Body>
+      {mode === 'in' && <Body muted>Sign in to check and move your files.</Body>}
       {mode === 'in' && (
         <>
           <Button kind="secondary" label="Continue with Google" onPress={google} busy={busy} />
@@ -78,10 +80,36 @@ export function SignInScreen({ onDone, notice }: { onDone: () => void; notice?: 
       {mode === 'up' && !!SITE && <Body muted style={{ fontSize: 13 }}>By creating a workspace you accept the <SiteLink path="/terms" label="terms of use" /> and the <SiteLink path="/privacy" label="privacy policy" />.</Body>}
       <ErrorText message={error} />
       <Button label={mode === 'in' ? 'Sign in' : mode === 'reset' ? 'Save and sign in' : 'Create workspace'} onPress={submit} busy={busy} disabled={(mode !== 'reset' && !email) || !password || (mode === 'up' && closed && !invite)} />
-      {mode === 'in' && <Button kind="secondary" label="Forgot your password?" onPress={() => setForgot(!forgot)} />}
+      {mode === 'in' && <TextButton label="Forgot your password?" onPress={() => setForgot(!forgot)} />}
       {mode === 'in' && forgot && <Body muted>{CONTACT ? `Write to ${CONTACT}` : 'Reply to your invitation email'} from the address you sign in with, and we will send you a link to set a new one. If that address is a Google account, you can use Continue with Google right away.</Body>}
-      <Button kind="secondary" label={mode === 'in' ? 'New here? Create a workspace' : mode === 'reset' ? 'Sign in instead' : 'I already have an account'}
+      <TextButton label={mode === 'in' ? 'New here? Create a workspace' : mode === 'reset' ? 'Sign in instead' : 'I already have an account'}
         onPress={() => { if (mode === 'reset') clearLink(); setMode(mode === 'in' ? 'up' : 'in'); setPassword(''); setError(null); }} />
-    </View>
+    </Welcome>
+  );
+}
+
+const PROMISES = ['Your source files are never changed or deleted.', 'You see the plan, and approve it, before anything moves.', 'Every copied file is checked after it arrives.'];
+
+/** The form, with what Databunk does beside it on a computer. */
+function Welcome({ children }: { children: ReactNode }) {
+  const wide = useWide();
+  return (
+    <SafeAreaView style={{ flex: 1, flexDirection: 'row', backgroundColor: colors.ground }}>
+      {wide && (
+        <View style={{ width: '42%', backgroundColor: colors.ink, padding: 48, gap: 40, justifyContent: 'center' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}><BrandMark size={44} /><Text style={{ fontFamily: fonts.heading, fontSize: 22, fontWeight: '700', color: colors.white }}>Databunk</Text></View>
+          <Text style={{ fontFamily: fonts.heading, fontSize: 34, lineHeight: 42, fontWeight: '700', color: colors.white }}>Move your files between clouds, safely.</Text>
+          <View style={{ gap: 16 }}>
+            {PROMISES.map((p) => <View key={p} style={{ flexDirection: 'row', gap: 12 }}><Icon name="check" color={colors.periwinkle} /><Body style={{ color: colors.onInkMuted, flex: 1 }}>{p}</Body></View>)}
+          </View>
+        </View>
+      )}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ flexGrow: 1, padding: wide ? 48 : 20, paddingTop: wide ? 48 : 40, alignItems: 'center', justifyContent: wide ? 'center' : 'flex-start' }} keyboardShouldPersistTaps="handled">
+        <View role="main" style={{ width: '100%', maxWidth: 440, gap: 16 }}>
+          {!wide && <BrandMark size={44} />}
+          {children}
+        </View>
+      </ScrollView>
+    </SafeAreaView>
   );
 }

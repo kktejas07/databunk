@@ -15,9 +15,9 @@ const MESSAGES: Record<string, string> = {
 };
 
 const NONCE_KEY = 'databunk.signin.nonce';
-const NATIVE_RETURN = 'databunk://auth';
+export const NATIVE_RETURN = 'databunk://auth';
 
-function parseQuery(url: string): Record<string, string> {
+export function parseQuery(url: string): Record<string, string> {
   const out: Record<string, string> = {};
   const q = url.split('?')[1]?.split('#')[0] ?? '';
   for (const part of q.split('&')) {

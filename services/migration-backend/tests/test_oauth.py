@@ -157,3 +157,24 @@ async def test_cors_only_for_listed_origins():
     finally:
         settings.cors_origins = old
         importlib.reload(m)
+
+
+async def test_the_person_goes_back_to_the_app_with_a_short_word(client, monkeypatch):
+    g = FakeGoogle(); configure(monkeypatch, g)
+    web = "https://app.example.test/"
+    monkeypatch.setattr(settings, "app_return_urls", [web, "databunk://auth"])
+    owner, _ = await register(client, "back@acme.test", "back")
+
+    async def go(return_to, **params):
+        r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "google_drive", "return_to": return_to})
+        assert r.status_code == 200, r.text
+        state = parse_qs(urlparse(r.json()["authorize_url"]).query)["state"][0]
+        return (await client.get("/api/oauth/google/callback", params={"state": state, **params})).headers.get("location")
+    assert await go(web, code="good-code") == f"{web}?connected=google_drive"
+    assert await go("databunk://auth", code="good-code") == "databunk://auth?connected=google_drive"
+    assert await go(web, error="<script>") == f"{web}?connect_error=denied"
+    g.no_refresh_token = True
+    assert await go(web, code="good-code") == f"{web}?connect_error=no_lasting_access"
+    assert await client.database.oauth_states.count_documents({}) == 0
+    r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "google_drive", "return_to": "https://evil.test/"})
+    assert r.status_code == 400

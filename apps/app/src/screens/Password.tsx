@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { View } from 'react-native';
 import { changePassword } from '../api';
-import { Body, Button, ErrorText, Field, H1 } from '../ui';
+import { Body, Button, ErrorText, Field, H1, Note, TextButton } from '../ui';
 import { SHORT } from './SignIn';
 
 export function PasswordScreen({ onBack }: { onBack: () => void }) {
@@ -20,10 +20,10 @@ export function PasswordScreen({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <View style={{ gap: 16 }}>
-      <Button kind="secondary" label="Back" onPress={onBack} />
+    <View style={{ gap: 16, maxWidth: 480 }}>
+      <TextButton icon="back" label="Your account" onPress={onBack} />
       <H1>Change your password</H1>
-      {done ? <Body>Your password is changed. You were signed out everywhere else.</Body> : (
+      {done ? <Note tone="good">Your password is changed. You were signed out everywhere else.</Note> : (
         <>
           <Body muted>This signs you out on every other device.</Body>
           <Field label="Current password" value={current} onChangeText={setCurrent} secureTextEntry autoComplete="current-password" />

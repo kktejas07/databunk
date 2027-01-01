@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, TextInput, View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { Device, Pairing, claimPairing, createPairing, listDevices, readPairing, registerDevice } from '../api';
 import { devicePublicKey, pairedSession, rememberDevice, thisDeviceId, thisPlatform } from '../deviceKeys';
 import { bytes } from '../format';
-import { colors } from '../theme';
-import { Body, Button, Card, ErrorText, H1 } from '../ui';
+import { Body, Button, Card, Columns, ErrorText, Field, H1, H2, Loading, Row, Tag } from '../ui';
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
+const PLATFORMS: Record<Device['platform'], string> = { android: 'Android', ios: 'iPhone or iPad', windows: 'Windows', macos: 'Mac', linux: 'Linux' };
 type Paired = { name: string; number: string };
 
-export function DevicesScreen({ onBack }: { onBack: () => void }) {
+export function DevicesScreen() {
   const [devices, setDevices] = useState<Device[] | null>(null);
   const [me, setMe] = useState<string | null>(null);
   const [name, setName] = useState(Platform.OS === 'web' ? 'This computer' : 'This phone');
@@ -42,6 +42,7 @@ export function DevicesScreen({ onBack }: { onBack: () => void }) {
       const pubkey = await devicePublicKey();
       const p = await createPairing(myDevice.id, pubkey);
       const until = Date.now() + p.expires_in * 1000;
+      setLeft(p.expires_in);
       setCode({ pairing: p.pairing_id, code: p.code, until });
       if (timer.current) clearInterval(timer.current);
       timer.current = setInterval(async () => {
@@ -77,43 +78,40 @@ export function DevicesScreen({ onBack }: { onBack: () => void }) {
 
   return (
     <View style={{ gap: 16 }}>
-      <Button kind="secondary" label="Back" onPress={onBack} />
-      <H1>Your devices</H1>
+      <H1>Devices</H1>
       <Body muted>Pair two devices once with a 6-digit code. Each device keeps its own private key and only shares the public half, so the server cannot read what passes between them.</Body>
       <ErrorText message={error} />
 
+      {!devices && !error && <Loading />}
       {devices && !myDevice && (
         <Card>
-          <Body style={{ fontWeight: '700' }}>Add this device</Body>
-          <TextInput accessibilityLabel="Device name" value={name} onChangeText={setName}
-            style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, fontSize: 16, color: colors.ink }} />
+          <H2>Add this device</H2>
+          <Field label="Name of this device" value={name} onChangeText={setName} />
           <Button label="Register this device" onPress={register} busy={busy} />
         </Card>
       )}
 
-      {devices?.map((d) => (
+      <Columns>{devices?.map((d) => (
         <Card key={d.id}>
-          <Body style={{ fontWeight: '700' }}>{d.name}{d.id === me ? '  ·  this device' : ''}</Body>
-          <Body muted style={{ fontSize: 13 }}>{d.platform}{d.storage_total ? ` · ${bytes(d.storage_free)} free of ${bytes(d.storage_total)}` : ''}</Body>
+          <Row left={<H2>{d.name}</H2>} right={d.id === me ? <Tag tone="good" label="This device" /> : undefined} />
+          <Body muted style={{ fontSize: 13 }}>{PLATFORMS[d.platform]}{d.storage_total ? ` · ${bytes(d.storage_free)} free of ${bytes(d.storage_total)}` : ''}</Body>
         </Card>
-      ))}
+      ))}</Columns>
 
       {myDevice && (
         <>
           <Card>
-            <Body style={{ fontWeight: '700' }}>Pair with another device</Body>
+            <H2>Pair with another device</H2>
             {code ? (
               <>
                 <Body muted>Enter this code on the other device:</Body>
                 <Body style={{ fontSize: 40, lineHeight: 46, fontWeight: '700', letterSpacing: 6 }}>{code.code}</Body>
-                <Body muted style={{ fontSize: 13 }}>Expires in {left || '…'} seconds. Waiting for the other device.</Body>
+                <Body muted style={{ fontSize: 13 }}>Expires in {left} seconds. Waiting for the other device.</Body>
               </>
             ) : (
               <Button label="Show a code" onPress={showCode} busy={busy} />
             )}
-            <Body muted style={{ fontSize: 13 }}>Or enter a code from the other device:</Body>
-            <TextInput accessibilityLabel="Code from the other device" value={entered} onChangeText={setEntered} keyboardType="number-pad" maxLength={7} placeholder="6-digit code"
-              style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 12, padding: 12, fontSize: 18, color: colors.ink }} />
+            <Field label="Code from the other device" value={entered} onChangeText={setEntered} keyboardType="number-pad" maxLength={7} placeholder="6-digit code" />
             <Button kind="secondary" label="Pair with this code" onPress={enterCode} busy={busy} disabled={entered.replace(/\s/g, '').length !== 6} />
           </Card>
           {paired && (

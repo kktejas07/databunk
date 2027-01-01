@@ -4,27 +4,28 @@ import { MoveRow, Report, cancelBackground, continueBackground, listMoves, readR
 import { bytes, count, providerName } from '../format';
 import { LeftBehindCard } from '../LeftBehindCard';
 import { colors } from '../theme';
-import { Bar, Body, Button, Card, ErrorText, H1, Row } from '../ui';
+import { Route } from '../router';
+import { Bar, Body, Button, Card, Empty, ErrorText, Fact, H1, H2, Loading, Row, Tag, TextButton } from '../ui';
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 const label = (p: string | null) => (p === 'this_device' ? 'This device' : p === 'device' ? 'A paired device' : p ? providerName(p as never) : '');
 
-function stateOf(m: MoveRow): { text: string; live: boolean; stopped: boolean } {
+function stateOf(m: MoveRow): { text: string; short: string; tone: 'good' | 'warn' | 'bad' | 'info'; live: boolean; stopped: boolean } {
   const c = m.copy?.status;
-  if (m.status === 'completed') return { text: 'Finished', live: false, stopped: false };
-  if (m.status === 'completed_with_errors') return { text: 'Finished, some files failed', live: false, stopped: false };
-  if (c === 'running') return { text: 'Copying on the server', live: true, stopped: false };
-  if (c === 'paused_quota') return { text: 'Paused by the provider’s limits. It resumes by itself', live: true, stopped: false };
-  if (c === 'cancelling') return { text: 'Stopping…', live: true, stopped: false };
-  if (c === 'cancelled') return { text: 'Stopped', live: false, stopped: true };
-  if (c === 'interrupted') return { text: 'Interrupted by a server restart', live: false, stopped: true };
-  if (c === 'failed') return { text: 'Stopped with an error', live: false, stopped: true };
-  if (m.status === 'transferring') return { text: m.from_device ? 'Upload paused. Open Upload from this device to pick the files again' : 'Waiting to copy', live: false, stopped: false };
-  return { text: 'Plan not approved. Nothing was moved', live: false, stopped: false };
+  if (m.status === 'completed') return { text: 'Finished', short: 'Finished', tone: 'good', live: false, stopped: false };
+  if (m.status === 'completed_with_errors') return { text: 'Finished, some files failed', short: 'Some failed', tone: 'bad', live: false, stopped: false };
+  if (c === 'running') return { text: 'Copying on the server', short: 'Copying', tone: 'info', live: true, stopped: false };
+  if (c === 'paused_quota') return { text: 'Paused by the provider’s limits. It resumes by itself', short: 'Paused', tone: 'warn', live: true, stopped: false };
+  if (c === 'cancelling') return { text: 'Stopping…', short: 'Stopping', tone: 'warn', live: true, stopped: false };
+  if (c === 'cancelled') return { text: 'Stopped', short: 'Stopped', tone: 'warn', live: false, stopped: true };
+  if (c === 'interrupted') return { text: 'Interrupted by a server restart', short: 'Stopped', tone: 'warn', live: false, stopped: true };
+  if (c === 'failed') return { text: 'Stopped with an error', short: 'Stopped', tone: 'bad', live: false, stopped: true };
+  if (m.status === 'transferring') return { text: m.from_device ? 'Upload paused. Open Upload files to pick the files again' : 'Waiting to copy', short: 'Waiting', tone: 'info', live: false, stopped: false };
+  return { text: 'Plan not approved. Nothing was moved', short: 'Not started', tone: 'info', live: false, stopped: false };
 }
 
 /** `readOnly` is the auditor's first screen: every move and its report, and no buttons that change anything. */
-export function MovesScreen({ onBack, readOnly, onSignOut, onPassword }: { onPassword?: () => void; onBack?: () => void; readOnly?: boolean; onSignOut?: () => void }) {
+export function MovesScreen({ readOnly, go }: { readOnly?: boolean; go: (r: Route) => void }) {
   const [rows, setRows] = useState<MoveRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -50,30 +51,32 @@ export function MovesScreen({ onBack, readOnly, onSignOut, onPassword }: { onPas
 
   return (
     <View style={{ gap: 16 }}>
-      {onBack && <Button kind="secondary" label="Back" onPress={onBack} />}
-      <H1>{readOnly ? 'Moves in this workspace' : 'Your moves'}</H1>
+      <H1>{readOnly ? 'Moves in this workspace' : 'Moves'}</H1>
       <Body muted>{readOnly ? 'You can read every move and its report. Changing something needs another role.' : 'Copies that run on the server carry on when the app is closed. Come back here to check them, stop them or continue them.'}</Body>
       <ErrorText message={error} />
-      {rows?.length === 0 && <Body muted>No moves yet.</Body>}
+      {!rows && !error && <Loading />}
+      {rows?.length === 0 && (readOnly
+        ? <Empty title="No moves yet" text="Moves show here as soon as someone plans one." />
+        : <Empty title="No moves yet" text="Pick an account, check it, and plan your first move." action="Go to cloud accounts" onPress={() => go({ name: 'accounts' })} />)}
       {rows?.map((m) => {
         const s = stateOf(m);
         const done = m.status === 'completed' || m.status === 'completed_with_errors';
         return (
           <Card key={m.id}>
-            <Body style={{ fontWeight: '700' }}>{label(m.from)} to {label(m.to)}</Body>
+            <Row left={<H2>{label(m.from)} to {label(m.to)}</H2>} right={<Tag tone={s.tone} label={s.short} />} />
             <Body muted style={{ fontSize: 13 }}>{m.created_at ? new Date(m.created_at).toLocaleString() : ''}</Body>
             <Bar label={s.text} detail={`${count(m.files.verified)} of ${count(m.files.verified + m.files.pending + m.files.failed)} files · ${bytes(m.bytes.verified)}`} pct={m.percent} color={m.files.failed ? colors.danger : colors.primary} />
             {m.files.failed > 0 && <Body style={{ color: colors.danger }}>{count(m.files.failed)} files failed</Body>}
-            {m.copy?.error && <Body style={{ color: colors.danger }}>{m.copy.error}</Body>}
+            <ErrorText message={m.copy?.error ?? null} />
             {!readOnly && s.live && m.copy?.status !== 'cancelling' && <Button kind="secondary" label="Stop copying" onPress={() => act(m.id, () => cancelBackground(m.id))} busy={busy === m.id} />}
             {!readOnly && s.stopped && <Button label="Continue" onPress={() => act(m.id, () => continueBackground(m.id))} busy={busy === m.id} />}
-            {done && <Button kind="secondary" label="Show the report" onPress={() => act(m.id, async () => setReport({ id: m.id, r: await readReport(m.id) }))} busy={busy === m.id} />}
+            {done && <Button kind="secondary" label={report?.id === m.id ? 'Hide the report' : 'Show the report'} onPress={() => (report?.id === m.id ? setReport(null) : act(m.id, async () => setReport({ id: m.id, r: await readReport(m.id) })))} busy={busy === m.id} />}
             {report?.id === m.id && (
               <>
-                <Row left={<Body muted>Verified</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.r.totals.verified?.files ?? 0)} · {bytes(report.r.totals.verified?.bytes ?? 0)}</Body>} />
-                <Row left={<Body muted>Skipped</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.r.totals.skip?.files ?? 0)}</Body>} />
-                <Row left={<Body muted>Failed</Body>} right={<Body style={{ fontWeight: '700' }}>{count(report.r.totals.failed?.files ?? 0)}</Body>} />
-                <Row left={<Body muted>Audit log chain</Body>} right={<Body style={{ fontWeight: '700' }}>{report.r.audit.ok ? 'Intact' : 'Check needed'}</Body>} />
+                <Fact name="Verified" value={`${count(report.r.totals.verified?.files ?? 0)} · ${bytes(report.r.totals.verified?.bytes ?? 0)}`} />
+                <Fact name="Skipped" value={`${count(report.r.totals.skip?.files ?? 0)}`} />
+                <Fact name="Failed" value={`${count(report.r.totals.failed?.files ?? 0)}`} />
+                <Fact name="Audit log chain" value={`${report.r.audit.ok ? 'Intact' : 'Check needed'}`} />
                 <LeftBehindCard jobId={m.id} />
                 {report.r.failed_files.slice(0, 5).map((f) => <Body key={f.path} muted style={{ fontSize: 13 }}>{f.path}: {f.reason}</Body>)}
               </>
@@ -81,9 +84,7 @@ export function MovesScreen({ onBack, readOnly, onSignOut, onPassword }: { onPas
           </Card>
         );
       })}
-      <Button kind="secondary" label="Refresh" onPress={load} />
-      {onPassword && <Button kind="secondary" label="Change password" onPress={onPassword} />}
-      {onSignOut && <Button kind="secondary" label="Sign out" onPress={onSignOut} />}
+      {!!rows?.length && <TextButton label="Refresh" onPress={load} />}
     </View>
   );
 }
