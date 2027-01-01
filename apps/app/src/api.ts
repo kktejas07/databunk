@@ -100,6 +100,13 @@ export async function exchangeCode(code: string, nonce: string): Promise<{ acces
 export const signIn = (email: string, password: string) => authCall('/auth/login', { email, password });
 export const register = (b: { email: string; password: string; name: string; org_name: string; invite?: string }) => authCall('/auth/register', b);
 
+export const resetPassword = (code: string, password: string) => authCall('/auth/reset', { code, password });
+/** The server ends every other sign-in and hands this one new tokens. */
+export async function changePassword(current: string, next: string): Promise<void> {
+  const t = await api<{ access_token: string; refresh_token: string }>('/auth/password', { method: 'POST', body: JSON.stringify({ current, new: next }) });
+  await saveTokens({ access: t.access_token, refresh: t.refresh_token });
+}
+
 export async function inviteOnly(): Promise<boolean> {
   const r = await raw('/auth/signup', {});
   if (!r.ok) throw await readError(r);
@@ -119,7 +126,7 @@ export const s3Verify = (id: string, role_arn: string) =>
   api<Connection>(`/connections/s3/${id}/verify`, { method: 'POST', body: JSON.stringify({ role_arn }) });
 export type ServerLogin = { provider: 'sftp' | 'webdav'; access: Connection['access']; host?: string; port?: number; url?: string; username: string; password: string; base_path: string };
 export const connectServer = (b: ServerLogin) => api<Connection>('/connections/server', { method: 'POST', body: JSON.stringify(b) });
-export const disconnect = (id: string) => api<{ disconnected: boolean }>(`/connections/${id}`, { method: 'DELETE' });
+export const disconnect = (id: string) => api<{ disconnected: boolean; revoked: boolean }>(`/connections/${id}`, { method: 'DELETE' });
 export const runHealthCheck = (c: Connection, idle_days: number) =>
   api<Health>('/cloud/health-check', { method: 'POST', body: JSON.stringify({ provider: c.provider, connection_id: c._id, idle_days }) });
 
@@ -161,9 +168,17 @@ export const approveJob = (id: string) => post<{ status: string }>(`/jobs/${id}/
 export const startJob = (id: string) => post<{ status: string }>(`/jobs/${id}/start`);
 export const relayJob = (id: string, from: Connection, to: Connection, exportGoogle = false) =>
   post<RelayResult>(`/jobs/${id}/cloud/relay`, { source_connection_id: from._id, target_connection_id: to._id, confirm_server_relay: true, max_files: 200, export_google_native: exportGoogle });
+/** Files of the plan that will not be copied, a page at a time. */
+export type LeftBehind = { path: string; size: number; reason: string };
+export const leftBehind = (id: string, skip: number, limit: number) => api<{ total: number; files: LeftBehind[] }>(`/jobs/${id}/left-behind?skip=${skip}&limit=${limit}`);
 export const jobProgress = (id: string) => api<Progress>(`/jobs/${id}/progress`);
 export const finishJob = (id: string) => post<{ status: string; failed_files: number; recommendations: string[] }>(`/jobs/${id}/finish`);
 export const readReport = (id: string) => api<Report>(`/jobs/${id}/report`);
+
+// ---- Who is signed in ----
+export type Me = { id: string; email: string; name: string | null; role: Role };
+export const readMe = () => api<Me>('/auth/me');
+export const isAdmin = (r: Role) => r === 'owner' || r === 'admin';
 
 // ---- Team ----
 export type Role = 'owner' | 'admin' | 'operator' | 'auditor' | 'user';

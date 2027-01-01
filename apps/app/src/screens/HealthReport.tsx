@@ -6,7 +6,7 @@ import { colors } from '../theme';
 import { Bar, Body, Button, Card, Chip, ErrorText, H1, Row } from '../ui';
 
 const IDLE_CHOICES = [{ label: '6 months', days: 180 }, { label: '1 year', days: 365 }, { label: '2 years', days: 730 }, { label: '3 years', days: 1095 }];
-const TIER_COLORS: Record<string, string> = { '1-2 years': colors.periwinkle, '2-3 years': '#5B6CF0', '3+ years': colors.primary };
+const TIER_COLORS: Record<string, string> = { 'Under 1 year': colors.periwinkle, '1-2 years': colors.periwinkle, '2-3 years': '#5B6CF0', '3+ years': colors.primary };
 
 export function HealthScreen({ connection, onBack, onMove }: { connection: Connection; onBack: () => void; onMove: () => void }) {
   const [days, setDays] = useState(365);

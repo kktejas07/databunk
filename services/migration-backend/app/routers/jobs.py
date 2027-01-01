@@ -228,7 +228,7 @@ async def analyze_job(job_id: str, body: AnalyzeIn | None = None, user: dict = D
         if idle_cutoff and decision == "transfer":
             used = _last_used(f)
             if used and used < idle_cutoff:
-                decision, rule_name, action = "skip", "Skipped as idle (admin choice)", "skip"
+                decision, rule_name, action = "skip", report.IDLE_RULE, "skip"
                 idle_skipped += 1
         chunks = math.ceil(f["size"] / job["chunk_size"])
         ops.append(UpdateOne({"_id": f["_id"]}, {"$set": {
@@ -280,6 +280,17 @@ async def read_plan(
     total = await db.files.count_documents(query)
     cursor = db.files.find(query, {"acked": 0}).sort("path", 1).skip(skip).limit(limit)
     return {"total": total, "files": [public(f) async for f in cursor]}
+
+
+@router.get("/jobs/{job_id}/left-behind")
+async def left_behind(job_id: str, skip: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), user: dict = Depends(current_user)):
+    """The files this plan does not copy, by name, with the reason in plain words."""
+    db = get_db()
+    await get_job(db, user, job_id)
+    query = {"job_id": job_id, "decision": {"$in": ["skip", "block"]}}
+    cursor = db.files.find(query, {"acked": 0}).sort("path", 1).skip(skip).limit(limit)
+    return {"total": await db.files.count_documents(query),
+            "files": [{"path": f["path"], "size": f["size"], "reason": report.why_left(f)} async for f in cursor]}
 
 
 @router.post("/jobs/{job_id}/approve")

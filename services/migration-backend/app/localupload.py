@@ -16,7 +16,7 @@ from .routers import jobs as J
 from .routers import cloud
 from .routers.cloud import _close, _token
 from .config import settings
-from .security import can_admin
+from .security import can_operate
 
 router = APIRouter(tags=["local"])
 
@@ -61,7 +61,7 @@ async def _job(user: dict, job_id: str) -> dict:
 
 
 @router.post("/jobs/{job_id}/local/begin")
-async def begin(job_id: str, body: BeginIn, user: dict = Depends(can_admin)):
+async def begin(job_id: str, body: BeginIn, user: dict = Depends(can_operate)):
     """Chooses where the files go. Allowed once the plan is approved and the transfer has started."""
     if not body.confirm_server_relay:
         raise HTTPException(400, "Confirm that file content will pass through this server (confirm_server_relay=true)")
@@ -83,7 +83,7 @@ async def _provider(user: dict, job: dict):
 
 
 @router.put("/jobs/{job_id}/local/files/{file_id}/chunks/{index}")
-async def put_chunk(job_id: str, file_id: str, index: int, request: Request, user: dict = Depends(can_admin)):
+async def put_chunk(job_id: str, file_id: str, index: int, request: Request, user: dict = Depends(can_operate)):
     """Chunks go in order. Chunk 0 starts the file over. Sending the chunk that was just stored again is harmless."""
     import time
     db = J.get_db()
@@ -136,7 +136,7 @@ async def put_chunk(job_id: str, file_id: str, index: int, request: Request, use
 
 
 @router.post("/jobs/{job_id}/local/files/{file_id}/finish")
-async def finish(job_id: str, file_id: str, user: dict = Depends(can_admin)):
+async def finish(job_id: str, file_id: str, user: dict = Depends(can_operate)):
     """Closes the upload and compares what the destination holds with the SHA-256 the app declared."""
     db = J.get_db()
     job = await _job(user, job_id)

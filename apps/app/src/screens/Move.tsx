@@ -5,6 +5,7 @@ import {
   needsHashing, previewLayout, readReport, saveLayout, scanJob, startBackground, startJob,
 } from '../api';
 import { bytes, count, providerName } from '../format';
+import { LeftBehindCard } from '../LeftBehindCard';
 import { colors } from '../theme';
 import { Bar, Body, Button, Card, Chip, ErrorText, H1, Row } from '../ui';
 
@@ -78,9 +79,10 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
 
   async function move() {
     if (!jobId || !target) return;
-    setError(null); setBusy(true); setStage('moving'); setBg(null);
+    setError(null); setBusy(true); setBg(null);
     try {
-      await approveJob(jobId);
+      await approveJob(jobId);          // refused when sensitive files need an admin: stay on the plan and say so
+      setStage('moving');
       await startJob(jobId);
       await startCopy();
     } catch (e) { setError(msg(e)); }
@@ -135,7 +137,7 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
         <>
           <Card>
             <Body style={{ fontWeight: '700' }}>Move to</Body>
-            {targets.length === 0 && <Body muted>Connect a second account with full access first. Full access is needed to write files into it.</Body>}
+            {targets.length === 0 && <Body muted>This needs a second account that was connected with full access, so that files can be written into it.</Body>}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {targets.map((c) => <Chip key={c._id} label={`${providerName(c.provider)} ${c.account ?? ''}`} on={target?._id === c._id} onPress={() => setTarget(c)} />)}
             </View>
@@ -183,6 +185,7 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
             <Row left={<Body muted>Blocked by policy</Body>} right={<Body style={{ fontWeight: '700' }}>{count(plan.summary.block?.files ?? 0)}</Body>} />
             <Row left={<Body muted>Renamed to avoid a name clash</Body>} right={<Body style={{ fontWeight: '700' }}>{count(clashes)}</Body>} />
           </Card>
+          {jobId && <LeftBehindCard jobId={jobId} />}
           <LeftOutCard rows={leftOut} />
           {plan.preflight.map((i) => <Body key={i.code} style={{ color: i.blocking ? colors.danger : colors.muted }}>{i.message}</Body>)}
           <Body muted style={{ fontSize: 13 }}>File contents pass through the Databunk server while they are copied. They are not stored there, and each file is checked by SHA-256 after it arrives.</Body>
@@ -227,6 +230,7 @@ export function MoveScreen({ source, onBack }: { source: Connection; onBack: () 
               {report.failed_files.slice(0, 10).map((f) => <Row key={f.path} left={<><Body style={{ fontWeight: '600' }}>{f.path}</Body><Body muted style={{ fontSize: 13 }}>{f.reason}</Body></>} />)}
             </Card>
           )}
+          {jobId && <LeftBehindCard jobId={jobId} />}
           <LeftOutCard rows={report.left_out ?? []} />
           {report.recommendations.length > 0 && (
             <Card>

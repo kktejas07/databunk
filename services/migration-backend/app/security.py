@@ -92,9 +92,11 @@ def require_roles(*roles: str):
     return dep
 
 
-# Anyone except the read-only auditor may change migration state.
-can_operate = require_roles("owner", "admin", "operator", "user")
-can_admin = require_roles("owner", "admin")
+# Anyone except the read-only auditor may run moves. Connecting accounts, people and policy stay with owners and admins.
+RUNS_MOVES = ("owner", "admin", "operator", "user")
+MANAGES = ("owner", "admin")
+can_operate = require_roles(*RUNS_MOVES)
+can_admin = require_roles(*MANAGES)
 
 
 def public(doc: dict) -> dict:

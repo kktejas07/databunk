@@ -6,6 +6,9 @@ from . import audit
 from .security import now
 
 SAMPLE = 50
+LISTED = 500                                   # longest list of names in a report; GET /jobs/{id}/left-behind pages through all of them
+IDLE_RULE = "Skipped as unused (your choice)"
+IDLE_RULES = (IDLE_RULE, "Skipped as idle")     # the second is how plans made before January 2027 were saved
 
 
 def human(n: int) -> str:
@@ -14,6 +17,20 @@ def human(n: int) -> str:
         if size < 1024 or unit == "TB":
             return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
         size /= 1024
+
+
+def why_left(f: dict) -> str:
+    """Why a file of the plan stays behind, in plain words."""
+    flags = f.get("flags") or {}
+    rule = f.get("rule") or ""
+    if rule.startswith(IDLE_RULES):
+        return "Not used for a long time. Not copied: it exists only in the source"
+    why = [f"Blocked by policy: {rule}" if f.get("decision") == "block" else rule]
+    if flags.get("duplicate_of"):
+        why.append(f"same content as {flags['duplicate_of']}")
+    if flags.get("junk"):
+        why.append("empty, temporary or system file")
+    return ", ".join(why)
 
 
 def _bucket():
@@ -31,7 +48,7 @@ async def build(db, job: dict) -> dict:
     by_rule: dict[str, dict] = {}
     dup_groups: dict[str, list[str]] = defaultdict(list)
     dup_bytes = 0
-    stale, large, near, failed = [], [], [], []
+    stale, large, near, failed, left, unused = [], [], [], [], [], _bucket()
     mismatches = 0
 
     async for f in db.files.find({"job_id": job["_id"]}):
@@ -51,6 +68,10 @@ async def build(db, job: dict) -> dict:
             large.append(f)
         if flags.get("near_duplicate"):
             near.append(f["path"])
+        if f.get("decision") in ("skip", "block"):
+            left.append({"path": f["path"], "size": f["size"], "reason": why_left(f)})
+            if (f.get("rule") or "").startswith(IDLE_RULES):
+                _add(unused, f)
         if f.get("state") == "verified":
             _add(totals["verified"], f)
             if f.get("target_sha256") != f["sha256"]:
@@ -81,6 +102,8 @@ async def build(db, job: dict) -> dict:
         "large": {"files": len(large), "bytes": sum(f["size"] for f in large), "sample": top(large)},
         "policy": sorted(by_rule.values(), key=lambda r: -r["files"]),
         "failed_files": failed[:500],
+        "left_behind": sorted(left, key=lambda x: x["path"])[:LISTED],
+        "unused_not_copied": unused,
         "left_out": job.get("left_out") or [],
         "verification": {"verified_files": totals["verified"]["files"], "hash_mismatches": mismatches},
         "audit": chain,
@@ -96,9 +119,12 @@ def recommend(r: dict) -> list[str]:
                    f"{human(r['duplicates']['bytes_saved'])}; one copy of each was kept.")
     if r["near_duplicates"]["files"]:
         out.append(f"Review {r['near_duplicates']['files']} near-duplicate photos by eye before deleting any.")
+    if r["unused_not_copied"]["files"]:
+        out.append(f"{r['unused_not_copied']['files']} files ({human(r['unused_not_copied']['bytes'])}) were skipped as unused and exist only "
+                   "in the source. Copy the ones you want to keep before you remove anything there.")
     if r["stale"]["files"]:
-        out.append(f"Archive or delete {r['stale']['files']} files not modified in the stale period "
-                   f"({human(r['stale']['bytes'])}).")
+        out.append(f"Look through {r['stale']['files']} files not modified for a long time ({human(r['stale']['bytes'])}) and decide "
+                   "whether you still need them.")
     if r["large"]["files"]:
         out.append(f"Check {r['large']['files']} large files ({human(r['large']['bytes'])}); "
                    "they take most of the transfer time.")
@@ -131,6 +157,10 @@ def render_html(r: dict) -> str:
 
     left_rows = "".join(
         f"<li>{e(x['reason'])}: {x['files']}. For example {e(', '.join(x['examples'][:5]))}</li>" for x in r.get("left_out", []))
+    n_left = sum(t.get(k, {}).get("files", 0) for k in ("skip", "block"))
+    left_list = "<ul>" + "".join(f"<li>{e(x['path'])} ({human(x['size'])}): {e(x['reason'])}</li>" for x in r["left_behind"]) + "</ul>" if n_left else "<p>None.</p>"
+    if n_left > len(r["left_behind"]):
+        left_list += f"<p>And {n_left - len(r['left_behind'])} more.</p>"
     policy_rows = "".join(
         f"<tr><td>{e(p['rule'])}</td><td>{e(str(p['decision']))}</td><td>{p['files']}</td><td>{human(p['bytes'])}</td></tr>"
         for p in r["policy"])
@@ -165,6 +195,7 @@ target {e(str(job['target_type']))}. Generated {e(r['generated_at'])} (UTC).</p>
 <h2>Stale files</h2>{listing(r['stale']['sample'])}
 <h2>Large files</h2>{listing(r['large']['sample'])}
 <h2>Failed files</h2>{listing(r['failed_files'])}
+<h2>Left behind by the plan</h2>{left_list}
 <h2>Not moved</h2>{f'<ul>{left_rows}</ul>' if left_rows else '<p>None.</p>'}
 </body></html>"""
 

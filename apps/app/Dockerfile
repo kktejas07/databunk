@@ -19,6 +19,9 @@ RUN test -n "$EXPO_PUBLIC_API_URL" || (echo "Set the build argument EXPO_PUBLIC_
 # Optional: the public site with /privacy and /terms, linked from the sign-up form.
 ARG EXPO_PUBLIC_SITE_URL=
 ENV EXPO_PUBLIC_SITE_URL=$EXPO_PUBLIC_SITE_URL
+# Optional: where people write when they forget their password.
+ARG EXPO_PUBLIC_CONTACT=
+ENV EXPO_PUBLIC_CONTACT=$EXPO_PUBLIC_CONTACT
 
 RUN npx expo export --platform web --output-dir dist --clear
 

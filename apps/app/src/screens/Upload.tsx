@@ -6,6 +6,7 @@ import {
 } from '../api';
 import { bytes, count, providerName } from '../format';
 import { LocalFile, hashFile, pickFiles } from '../localFiles';
+import { LeftBehindCard } from '../LeftBehindCard';
 import { colors } from '../theme';
 import { Bar, Body, Button, Card, Chip, ErrorText, H1, Row } from '../ui';
 
@@ -92,9 +93,10 @@ export function UploadScreen({ onBack }: { onBack: () => void }) {
 
   async function upload(first: boolean) {
     if (!jobId || !target) return;
-    setError(null); setBusy(true); setPaused(false); stop.current = false; setStage('sending');
+    setError(null); setBusy(true); setPaused(false); stop.current = false;
     try {
       if (first) { await approveJob(jobId); await startJob(jobId); }
+      setStage('sending');
       await beginLocalUpload(jobId, target);
       const byPath = new Map(files.map((f) => [f.path, f]));
       for (;;) {
@@ -133,7 +135,7 @@ export function UploadScreen({ onBack }: { onBack: () => void }) {
         <>
           <Card>
             <Body style={{ fontWeight: '700' }}>Upload to</Body>
-            {targets.length === 0 && <Body muted>Connect an account with full access first. Full access is needed to write files into it.</Body>}
+            {targets.length === 0 && <Body muted>This needs an account that was connected with full access, so that files can be written into it.</Body>}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               {targets.map((c) => <Chip key={c._id} label={`${providerName(c.provider)} ${c.account ?? ''}`} on={target?._id === c._id} onPress={() => setTarget(c)} />)}
             </View>
@@ -173,6 +175,7 @@ export function UploadScreen({ onBack }: { onBack: () => void }) {
             <Row left={<Body muted>Will be skipped</Body>} right={<Body style={{ fontWeight: '700' }}>{count(skipped.files)} · {bytes(skipped.bytes)}</Body>} />
             <Row left={<Body muted>Blocked by policy</Body>} right={<Body style={{ fontWeight: '700' }}>{count(plan.summary.block?.files ?? 0)}</Body>} />
           </Card>
+          {jobId && <LeftBehindCard jobId={jobId} />}
           {plan.preflight.map((i) => <Body key={i.code} style={{ color: i.blocking ? colors.danger : colors.muted }}>{i.message}</Body>)}
           <Body muted style={{ fontSize: 13 }}>File contents pass through the Databunk server while they are uploaded. They are not stored there, and each file is checked by SHA-256 after it arrives. Keep this screen open until it finishes.</Body>
           <Button label={`Approve and upload ${count(transfer.files)} files`} onPress={() => upload(true)} busy={busy} disabled={!!blockedIssue || transfer.files === 0} />
@@ -209,6 +212,7 @@ export function UploadScreen({ onBack }: { onBack: () => void }) {
               {report.failed_files.slice(0, 10).map((f) => <Row key={f.path} left={<><Body style={{ fontWeight: '600' }}>{f.path}</Body><Body muted style={{ fontSize: 13 }}>{f.reason}</Body></>} />)}
             </Card>
           )}
+          {jobId && <LeftBehindCard jobId={jobId} />}
           <Body muted style={{ fontSize: 13 }}>The files on this device are untouched.</Body>
           <Button label="Done" onPress={onBack} />
         </>

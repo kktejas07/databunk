@@ -13,7 +13,7 @@ from .. import audit, cloudauth, cloudcopy, netguard, oauth
 from .. import connectors  # noqa: F401  (registers the built-in connectors)
 from ..config import settings
 from ..db import get_db
-from ..security import can_admin, new_id, now
+from ..security import can_admin, can_operate, new_id, now
 
 router = APIRouter(tags=["connections"])
 
@@ -59,7 +59,7 @@ async def oauth_callback(provider: str, code: str | None = Query(None), state: s
 
 
 @router.get("/connections")
-async def list_connections(user: dict = Depends(can_admin)):
+async def list_connections(user: dict = Depends(can_operate)):
     return [_public(c) async for c in get_db().cloud_connections.find({"org_id": user["org_id"]}).sort("created_at", -1)]
 
 

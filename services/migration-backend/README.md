@@ -67,7 +67,7 @@ One server process only, like the audit chain. The older batch endpoint (`/cloud
 
 ## Roles
 
-owner, admin, operator, user: run migrations. auditor: read-only, can read the audit log.
+owner, admin, operator, user: run migrations, using the cloud accounts that an owner or admin connected. auditor: read-only, can read moves, reports and the audit log.
 Only owner and admin manage users and policy, and approve plans that include restricted files.
 
 Team: `GET /api/org/users`, `PATCH /api/org/users/{id}/role`, `DELETE /api/org/users/{id}` (plus `POST /api/org/users` to add). The owner's role is fixed, nobody changes their own access, only the owner can make or change an admin, and a removed person's sign-in stops at once. All changes are in the audit chain.
@@ -103,7 +103,7 @@ network. Back up the `mongo-data` volume, and keep a safe copy of `TOKEN_ENC_KEY
 A job with `source_type: "local"` sends files from the person's phone or computer into a connected cloud or server.
 
 1. The app reads each file in pieces, makes its SHA-256, and posts the manifest (`/jobs/{id}/manifest`). Plan, organize, approve and start work as for any other job.
-2. `POST /jobs/{id}/local/begin` with `target_connection_id` and `confirm_server_relay=true` (admins only) picks the destination.
+2. `POST /jobs/{id}/local/begin` with `target_connection_id` and `confirm_server_relay=true` picks the destination.
 3. `PUT /jobs/{id}/local/files/{file_id}/chunks/{index}` sends one chunk (raw bytes) in order. Chunk 0 starts the file over; repeating the chunk just stored is harmless.
 4. `POST /jobs/{id}/local/files/{file_id}/finish` closes the upload and compares the destination's hash (or the hash of the bytes received) with the SHA-256 the app declared. A mismatch is retried, then marked failed.
 
@@ -111,4 +111,4 @@ Bytes pass through server memory one chunk at a time and are never stored or log
 
 ## Moves list
 
-`GET /api/moves` lists the workspace's copies (newest first, admins only) with files and bytes verified, pending and failed, plus the server copy's status. `POST /api/jobs/{id}/cloud/relay/background/continue` continues a stopped, failed or interrupted copy with the accounts it was started with. "Stop" is checked between files, so it takes effect after the file being copied, not after a whole batch.
+`GET /api/moves` lists the workspace's copies (newest first, readable by everyone in the workspace) with files and bytes verified, pending and failed, plus the server copy's status. `POST /api/jobs/{id}/cloud/relay/background/continue` continues a stopped, failed or interrupted copy with the accounts it was started with. "Stop" is checked between files, so it takes effect after the file being copied, not after a whole batch.

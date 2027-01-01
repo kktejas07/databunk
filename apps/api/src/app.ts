@@ -133,6 +133,14 @@ export function createApp() {
   });
 
   const errorHandler: ErrorRequestHandler = (error, _req, res, _next) => {
+    // The JSON reader reports a broken (400) or too large (413) request with its own status.
+    const status = (error as { status?: number } | null)?.status;
+    if (status && status >= 400 && status < 500) {
+      res.status(status).json({
+        error: { code: 'bad_request', message: 'The request could not be read.' },
+      });
+      return;
+    }
     console.error('[api] Unhandled error:', error);
     res.status(500).json({
       error: { code: 'internal_error', message: 'Something went wrong. Please try again.' },

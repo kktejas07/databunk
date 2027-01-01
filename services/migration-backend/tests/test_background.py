@@ -103,6 +103,7 @@ async def test_guards(client):
     owner2, job2, body2 = await prepare(client, ro_src, ro_dst, "o2@b.test", dst_access="read")
     assert (await start(client, owner2, job2, body2)).status_code == 409                                                        # read-only destination
     assert (await client.get(f"/api/jobs/{job2}/cloud/relay/background", headers=auth(owner))).status_code == 404              # other org
+    cloudcopy.PROVIDERS["google_drive"], cloudcopy.PROVIDERS["onedrive"] = lambda t: src, lambda t: dst      # the second prepare() replaced them
     gate, read = asyncio.Event(), src.read
     async def held(*a):                                          # keeps the copy running until the second start was refused
         await gate.wait()

@@ -8,21 +8,28 @@ import { providerName } from '../format';
 import { colors } from '../theme';
 import { Body, Button, Card, Chip, ErrorText, Field, H1, Row } from '../ui';
 
+/** Where people see and end an app's access themselves. */
+const ACCESS_PAGE: Record<string, string> = {
+  google_drive: 'https://myaccount.google.com/connections',
+  dropbox: 'https://www.dropbox.com/account/connected_apps',
+};
+
 type Access = Connection['access'];
 
-export function ConnectionsScreen({ onCheck, onSignOut, onTeam, onUpload, onMoves, onDevices }: { onDevices: () => void; onMoves: () => void; onUpload: () => void; onCheck: (c: Connection) => void; onSignOut: () => void; onTeam: () => void }) {
+export function ConnectionsScreen({ admin, onPassword, onCheck, onSignOut, onTeam, onUpload, onMoves, onDevices }: { admin: boolean; onPassword: () => void; onDevices: () => void; onMoves: () => void; onUpload: () => void; onCheck: (c: Connection) => void; onSignOut: () => void; onTeam: () => void }) {
   const [items, setItems] = useState<Connection[] | null>(null);
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [access, setAccess] = useState<Access>('read');
   const [busy, setBusy] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<Connection | null>(null);
   const [picked, setPicked] = useState<ProviderInfo | null>(null);
 
   const load = useCallback(async () => {
     try { setItems(await listConnections()); setError(null); }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not load your accounts'); }
   }, []);
-  useEffect(() => { void load(); listProviders().then(setProviders).catch(() => {}); }, [load]);
+  useEffect(() => { void load(); if (admin) listProviders().then(setProviders).catch(() => {}); }, [load, admin]);
 
   async function signIn(p: ProviderInfo) {
     setBusy(p.id); setError(null);
@@ -37,8 +44,12 @@ export function ConnectionsScreen({ onCheck, onSignOut, onTeam, onUpload, onMove
   }
 
   async function remove(c: Connection) {
-    setBusy(c._id);
-    try { await disconnect(c._id); await load(); }
+    setBusy(c._id); setUnconfirmed(null);
+    try {
+      const { revoked } = await disconnect(c._id);
+      if (!revoked) setUnconfirmed(c);
+      await load();
+    }
     catch (e) { setError(e instanceof Error ? e.message : 'Could not disconnect'); }
     finally { setBusy(null); }
   }
@@ -52,22 +63,28 @@ export function ConnectionsScreen({ onCheck, onSignOut, onTeam, onUpload, onMove
 
   return (
     <View style={{ gap: 16 }}>
-      <H1>Your cloud accounts</H1>
-      <Body muted>Connect an account, then check it before you move anything. A check only reads file details. It never downloads, changes or deletes files.</Body>
+      <H1>{admin ? 'Your cloud accounts' : 'Cloud accounts'}</H1>
+      <Body muted>{admin ? 'Connect an account, then check it before you move anything.' : 'Your admins connect the accounts. Pick one to check it and plan a move.'} A check only reads file details. It never downloads, changes or deletes files.</Body>
       <ErrorText message={error} />
-      {items?.length === 0 && <Body muted>No accounts yet.</Body>}
+      {unconfirmed && (
+        <Card>
+          <Body style={{ color: colors.warnText }}>We deleted our access to {unconfirmed.account ?? 'this account'}, but {providerName(unconfirmed.provider)} did not confirm that it ended the access too. Please remove Databunk there yourself.</Body>
+          {!!ACCESS_PAGE[unconfirmed.provider] && <Button kind="secondary" label={`Open ${providerName(unconfirmed.provider)} settings`} onPress={() => { void Linking.openURL(ACCESS_PAGE[unconfirmed.provider]!); }} />}
+        </Card>
+      )}
+      {items?.length === 0 && <Body muted>{admin ? 'No accounts yet.' : 'No accounts yet. Ask an admin to connect one.'}</Body>}
       {items?.map((c) => (
         <Card key={c._id}>
           <Row left={<><Body style={{ fontWeight: '700' }}>{providerName(c.provider)}</Body><Body muted>{c.account ?? 'Account'} · {c.access === 'full' ? 'can read and write' : 'read only'}</Body></>} />
-          {c.status === 'needs_reconnect' && <Body style={{ color: colors.warnText }}>Sign-in expired. Connect the same account again below, with the same access. Your moves are kept.</Body>}
-          {c.status === 'pending' && <Body style={{ color: colors.warnText }}>Setup not finished. Disconnect it and start again, or finish the steps in AWS.</Body>}
+          {c.status === 'needs_reconnect' && <Body style={{ color: colors.warnText }}>{admin ? 'Sign-in expired. Connect the same account again below, with the same access. Your moves are kept.' : 'Sign-in expired. Ask an admin to connect it again.'}</Body>}
+          {admin && c.status === 'pending' && <Body style={{ color: colors.warnText }}>Setup not finished. Disconnect it and start again, or finish the steps in AWS.</Body>}
           <View style={{ gap: 10 }}>
             <Button label="Check this drive" onPress={() => onCheck(c)} disabled={c.status !== 'connected'} />
-            <Button kind="secondary" label="Disconnect" onPress={() => remove(c)} busy={busy === c._id} />
+            {admin && <Button kind="secondary" label="Disconnect" onPress={() => remove(c)} busy={busy === c._id} />}
           </View>
         </Card>
       ))}
-      <Card>
+      {admin && <Card>
         <Body style={{ fontWeight: '700' }}>Connect a service</Body>
         <View style={{ flexDirection: 'row', gap: 8, flexWrap: 'wrap' }}>
           <Chip label="Read only" on={access === 'read'} onPress={() => setAccess('read')} />
@@ -88,11 +105,12 @@ export function ConnectionsScreen({ onCheck, onSignOut, onTeam, onUpload, onMove
         {picked?.available && picked.kind === 'aws_role' && <S3Form access={access} onDone={() => { setPicked(null); void load(); }} onError={setError} />}
         {picked?.available && picked.kind === 'password' && <ServerForm provider={picked.id as 'sftp' | 'webdav'} access={access} onDone={() => { setPicked(null); void load(); }} onError={setError} />}
         <Button kind="secondary" label="Refresh" onPress={load} />
-      </Card>
+      </Card>}
       <Button kind="secondary" label="Your devices" onPress={onDevices} />
       <Button kind="secondary" label="Your moves" onPress={onMoves} />
       <Button kind="secondary" label="Upload from this device" onPress={onUpload} />
-      <Button kind="secondary" label="Team and roles" onPress={onTeam} />
+      {admin && <Button kind="secondary" label="Team and roles" onPress={onTeam} />}
+      <Button kind="secondary" label="Change password" onPress={onPassword} />
       <Button kind="secondary" label="Sign out" onPress={onSignOut} />
     </View>
   );

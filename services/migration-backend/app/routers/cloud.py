@@ -7,7 +7,7 @@ from pymongo import UpdateOne
 
 from .. import background, cloudauth, audit, cloudcopy, health, organize
 from .. import connectors  # noqa: F401  (registers the built-in connectors)
-from ..security import can_admin, new_id, now
+from ..security import MANAGES, can_operate, current_user, new_id, now
 from .jobs import get_db, get_job, _need
 
 router = APIRouter(tags=["cloud"])
@@ -19,10 +19,13 @@ async def _close(p):
 
 
 async def _token(user: dict, provider: str, token: str | None, connection_id: str | None, write: bool = False) -> str:
-    """Either a one-off token from the caller, or a saved connection (signed in earlier through /oauth/start)."""
+    """Either a one-off token from the caller, or a saved connection (signed in earlier through /oauth/start).
+    A token can belong to any account, so only those who may connect accounts may send one. Others use the accounts an admin connected."""
     if bool(token) == bool(connection_id):
         raise HTTPException(400, "Send either a token or a connection_id, not both")
     if token:
+        if user["role"] not in MANAGES:
+            raise HTTPException(403, "Only the owner and admins can use an account that is not connected here")
         return token
     db = get_db()
     conn = await db.cloud_connections.find_one({"_id": connection_id, "org_id": user["org_id"]})
@@ -60,8 +63,8 @@ class RelayIn(BaseModel):
 
 
 @router.post("/jobs/{job_id}/cloud/scan")
-async def cloud_scan(job_id: str, body: ScanIn, user: dict = Depends(can_admin)):
-    """Lists the source cloud and builds the manifest. Needs an admin because it uses their cloud access token (never stored)."""
+async def cloud_scan(job_id: str, body: ScanIn, user: dict = Depends(can_operate)):
+    """Lists the source cloud and builds the manifest. Uses an account an admin connected or, for the owner and admins, a one-off token (never stored)."""
     job = await get_job(get_db(), user, job_id)
     _need(job, "created", "scanning")
     if job.get("source_type") != "cloud":
@@ -76,7 +79,7 @@ async def cloud_scan(job_id: str, body: ScanIn, user: dict = Depends(can_admin))
 
 
 @router.post("/jobs/{job_id}/cloud/relay")
-async def cloud_relay(job_id: str, body: RelayIn, user: dict = Depends(can_admin)):
+async def cloud_relay(job_id: str, body: RelayIn, user: dict = Depends(can_operate)):
     """Copies approved files cloud to cloud through this server's memory. The caller must confirm that content passes through it."""
     if not body.confirm_server_relay:
         raise HTTPException(400, "Confirm that file content will pass through this server (confirm_server_relay=true)")
@@ -102,7 +105,7 @@ class HealthIn(BaseModel):
 
 
 @router.post("/cloud/health-check")
-async def health_check(body: HealthIn, user: dict = Depends(can_admin)):
+async def health_check(body: HealthIn, user: dict = Depends(can_operate)):
     """Right after connecting: reads file metadata only (nothing downloaded, changed or deleted) and reports duplicates,
     same-name files, idle files by age and junk, with how much a migration could skip. The token is used in memory only."""
     prov = await _provider(user, body.provider, body.token, body.connection_id)
@@ -122,7 +125,7 @@ async def health_check(body: HealthIn, user: dict = Depends(can_admin)):
 
 
 @router.get("/cloud/health-check/{report_id}")
-async def get_health_check(report_id: str, user: dict = Depends(can_admin)):
+async def get_health_check(report_id: str, user: dict = Depends(current_user)):
     doc = await get_db().health_reports.find_one({"_id": report_id, "org_id": user["org_id"]})
     if not doc:
         raise HTTPException(404, "Report not found")
@@ -135,7 +138,7 @@ class OrganizeIn(BaseModel):
 
 
 @router.post("/jobs/{job_id}/organize")
-async def organize_job(job_id: str, body: OrganizeIn, user: dict = Depends(can_admin)):
+async def organize_job(job_id: str, body: OrganizeIn, user: dict = Depends(can_operate)):
     """Choose how files are laid out in the DESTINATION cloud (the source is never changed). Run it after analysis and
     before the plan is approved. `preview` shows the resulting folders and any name clashes without saving anything."""
     db = get_db()
@@ -176,7 +179,7 @@ def _run_public(r: dict) -> dict:
 
 
 @router.post("/jobs/{job_id}/cloud/relay/background")
-async def relay_in_background(job_id: str, body: BackgroundIn, user: dict = Depends(can_admin)):
+async def relay_in_background(job_id: str, body: BackgroundIn, user: dict = Depends(can_operate)):
     """Starts (or continues) the copy on the server. Needs saved connections, because a one-off token would not outlive this request."""
     if not body.confirm_server_relay:
         raise HTTPException(400, "Confirm that file content will pass through this server (confirm_server_relay=true)")
@@ -195,7 +198,7 @@ async def relay_in_background(job_id: str, body: BackgroundIn, user: dict = Depe
 
 
 @router.get("/jobs/{job_id}/cloud/relay/background")
-async def background_status(job_id: str, user: dict = Depends(can_admin)):
+async def background_status(job_id: str, user: dict = Depends(current_user)):
     db = get_db()
     await get_job(db, user, job_id)
     run = await db.bg_runs.find_one({"_id": job_id, "org_id": user["org_id"]})
@@ -203,7 +206,7 @@ async def background_status(job_id: str, user: dict = Depends(can_admin)):
 
 
 @router.delete("/jobs/{job_id}/cloud/relay/background")
-async def background_cancel(job_id: str, user: dict = Depends(can_admin)):
+async def background_cancel(job_id: str, user: dict = Depends(can_operate)):
     """Stops after the file being copied. Files already verified stay verified, and the copy can be continued later."""
     db = get_db()
     await get_job(db, user, job_id)
@@ -215,7 +218,7 @@ async def background_cancel(job_id: str, user: dict = Depends(can_admin)):
 
 
 @router.post("/jobs/{job_id}/cloud/relay/background/continue")
-async def background_continue(job_id: str, user: dict = Depends(can_admin)):
+async def background_continue(job_id: str, user: dict = Depends(can_operate)):
     """Continues a stopped, failed or interrupted copy with the same accounts it was started with."""
     db = get_db()
     job = await get_job(db, user, job_id)
@@ -235,7 +238,7 @@ async def background_continue(job_id: str, user: dict = Depends(can_admin)):
 
 
 @router.get("/moves")
-async def moves(user: dict = Depends(can_admin)):
+async def moves(user: dict = Depends(current_user)):
     """Every copy this workspace has started, newest first, with how far each has got."""
     db = get_db()
     out = []
