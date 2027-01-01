@@ -196,3 +196,20 @@ async def test_only_the_person_who_started_can_finish_and_only_in_the_same_brows
     assert await db.cloud_connections.count_documents({}) == 1 and await db.oauth_states.count_documents({}) == 0
     r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "google_drive", "return_to": "https://evil.test/", "nonce": NONCE})
     assert r.status_code == 400
+
+
+async def test_a_provider_outage_is_named_and_does_not_sign_the_account_out(client, monkeypatch):
+    g = FakeGoogle(); configure(monkeypatch, g)
+    owner, _ = await register(client, "out@acme.test", "out")
+    await connect(client, owner, g)
+    cid = (await client.get("/api/connections", headers=auth(owner))).json()[0]["_id"]
+
+    def unreachable(request):
+        raise httpx.ConnectError("no route")
+    for answer in (unreachable, lambda r: httpx.Response(503), lambda r: httpx.Response(429)):
+        monkeypatch.setattr(oauth, "http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(answer)))
+        r = await client.post("/api/cloud/health-check", headers=auth(owner), json={"provider": "google_drive", "connection_id": cid})
+        assert r.status_code == 502 and "did not answer" in r.json()["detail"]
+        assert (await client.get("/api/connections", headers=auth(owner))).json()[0]["status"] == "connected"
+        _, r = await connect(client, owner, g)
+        assert r.status_code == 502 and "did not answer" in r.json()["detail"]
