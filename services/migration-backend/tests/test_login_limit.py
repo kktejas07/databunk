@@ -9,6 +9,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from app import resets
 from app.config import settings
 from app.main import app
+from app.security import verify_password
 
 
 async def login(client, email, password):
@@ -154,3 +155,24 @@ async def test_only_the_proxy_may_say_who_the_caller_is():
                                  ("203.0.113.9", "1.1.1.1", "203.0.113.9")):
         await proxied({"type": "http", "client": (sender, 1), "scheme": "http", "headers": [(b"x-forwarded-for", header.encode())]}, None, None)
         assert seen["ip"] == real
+
+
+async def test_one_place_cannot_try_many_accounts(client, monkeypatch):
+    monkeypatch.setattr(settings, "login_max_failures_place", 5)
+    async with caller(client, "198.51.100.7") as home, caller(client, "203.0.113.9") as stranger:
+        await register(home, "a@x.test", "A")
+        codes = [(await login(stranger, f"p{n}@x.test", "wrong-password")).status_code for n in range(7)]
+        assert codes == [401] * 5 + [429] * 2
+        for n in range(6):
+            await login(home, f"p{n}@x.test", "wrong-password")
+        assert (await login(home, "a@x.test", "correct-horse-battery")).status_code == 200        # a place this person used before
+
+
+async def test_an_unknown_email_costs_the_same_password_check(client, monkeypatch):
+    checked = []
+    monkeypatch.setattr("app.routers.auth.verify_password", lambda p, stored: checked.append(stored) or verify_password(p, stored))
+    await register(client, "a@x.test", "A")
+    await client.database.users.insert_one({"_id": "g", "org_id": "o", "email": "g@x.test", "role": "user", "password": None})     # Google only
+    for email in ("a@x.test", "nobody@x.test", "g@x.test"):
+        assert (await login(client, email, "wrong-password")).status_code == 401
+    assert len(checked) == 3 and all(c.startswith("scrypt$") for c in checked)
