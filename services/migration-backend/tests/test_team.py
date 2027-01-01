@@ -49,6 +49,8 @@ async def test_guard_rails_on_who_can_change_whom(client):
     assert (await client.patch(f"/api/org/users/{admin_id}/role", **H(admin), json={"role": "user"})).status_code == 409        # not yourself
     assert (await client.patch(f"/api/org/users/{other_admin}/role", **H(admin), json={"role": "user"})).status_code == 403    # admins cannot touch admins
     assert (await client.patch(f"/api/org/users/{user_id}/role", **H(admin), json={"role": "admin"})).status_code == 403        # nor make admins
+    r = await client.post("/api/org/users", **H(admin), json={"email": "ad3@a.test", "name": "N", "role": "admin", "password": "correct-horse-battery"})
+    assert r.status_code == 403 and not await client.database.users.find_one({"email": "ad3@a.test"})                            # nor add one
     assert (await client.patch(f"/api/org/users/{user_id}/role", **H(admin), json={"role": "operator"})).status_code == 200
     assert (await client.patch(f"/api/org/users/{user_id}/role", **H(owner), json={"role": "admin"})).status_code == 200
     assert (await client.patch(f"/api/org/users/{user_id}/role", **H(owner), json={"role": "owner"})).status_code == 422

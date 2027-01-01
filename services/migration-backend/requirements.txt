@@ -1,5 +1,5 @@
 fastapi>=0.115
-uvicorn[standard]>=0.30
+uvicorn[standard]>=0.31
 motor>=3.6
 pyjwt>=2.9
 anthropic>=0.40
