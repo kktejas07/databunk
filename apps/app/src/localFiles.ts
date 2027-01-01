@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import { File as NativeFile } from 'expo-file-system';
 import { sha256 } from '@noble/hashes/sha2.js';
+import { uniquePaths } from './uniquePaths';
 
 /** One file on this phone or computer, read a piece at a time so a large file never has to fit in memory. */
 export type LocalFile = {
@@ -34,16 +35,6 @@ function fromNativeUri(uri: string, path: string, size: number, mime: string | n
     },
     close: () => { try { handle?.close(); } catch { /* already closed */ } handle = null; },
   };
-}
-
-/** Files that share a name get a number in front, so two "IMG_1.jpg" from different folders do not overwrite each other. */
-function uniquePaths(files: LocalFile[]): LocalFile[] {
-  const seen = new Map<string, number>();
-  return files.map((f) => {
-    const n = (seen.get(f.path) ?? 0) + 1;
-    seen.set(f.path, n);
-    return n === 1 ? f : { ...f, path: `${n}-${f.path}` };
-  });
 }
 
 /** Opens the system file picker. On the web a whole folder can be chosen. On phones the picker takes several files at once. */
