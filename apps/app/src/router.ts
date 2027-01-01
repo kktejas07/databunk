@@ -12,7 +12,8 @@ export const pathOf = (r: Route) => `#/${r.name}${'id' in r ? `/${encodeURICompo
 function read(): Route {
   const [name, id] = (/^#\/(.+)$/.exec(window.location.hash)?.[1] ?? '').split('/');
   if (PLAIN.includes(name)) return { name } as Route;
-  return (name === 'check' || name === 'move') && id ? { name, id: decodeURIComponent(id) } : HOME;
+  if ((name !== 'check' && name !== 'move') || !id) return HOME;
+  try { return { name, id: decodeURIComponent(id) }; } catch { return HOME; }
 }
 
 /** On the web the screen is in the address, so Back, Forward and reloading work. On phones the system's back button goes one screen back. */

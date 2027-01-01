@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, SafeAreaView, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Connection, Me, isAdmin, listConnections, readMe, setSignedOutHandler } from './src/api';
-import { Connected, readConnected } from './src/connectAccount';
+import { Connected, completeWebConnect } from './src/connectAccount';
 import { completeWebSignIn } from './src/googleSignIn';
 import { HOME, Route, useRouter } from './src/router';
 import { AccountScreen } from './src/screens/Account';
@@ -26,20 +26,22 @@ export default function App() {
   const [connected, setConnected] = useState<Connected | null>(null);
   const [me, setMe] = useState<Me | null>(null);
   const [meError, setMeError] = useState<string | null>(null);
-  const [uploading, setUploading] = useState<string | null>(null);
+  const [uploading, setUploading] = useState<string | null>(null);      // how far, in the menu's words
+  const [uploadJob, setUploadJob] = useState<string | null>(null);      // the job whose files are being sent right now
   const { route, go, reset } = useRouter();
 
   const signedOut = useCallback(() => {
-    forgetChecks(); setMe(null); setConnected(null); setUploading(null); reset(); setSession('out');
+    forgetChecks(); setMe(null); setConnected(null); setUploading(null); setUploadJob(null); reset(); setSession('out');
   }, [reset]);
   const signOut = useCallback(async () => { await clearTokens(); signedOut(); }, [signedOut]);
   useEffect(() => {
     setSignedOutHandler(signedOut);
-    setConnected(readConnected());
     completeWebSignIn().then(async (back) => {
       if (back?.ok) return setSession('in');
       if (back) setSignInNotice(back.message);
+      const result = await completeWebConnect();
       setSession(!link.reset && (await loadTokens()) ? 'in' : 'out');
+      setConnected(result);
     });
   }, [signedOut]);
 
@@ -73,12 +75,12 @@ export default function App() {
         {shown.name === 'move' && <WithAccount key={shown.id} id={shown.id} onMissing={home}>{(c) => <MoveScreen source={c} go={go} />}</WithAccount>}
         {/* An upload in progress stays alive while the person looks at other screens. */}
         {can.includes('upload') && (shown.name === 'upload' || uploading !== null) && (
-          <View style={{ display: shown.name === 'upload' ? 'flex' : 'none' }}><UploadScreen onState={setUploading} go={go} /></View>
+          <View style={{ display: shown.name === 'upload' ? 'flex' : 'none' }}><UploadScreen onState={setUploading} onSending={setUploadJob} go={go} /></View>
         )}
-        {shown.name === 'moves' && <MovesScreen readOnly={me.role === 'auditor'} go={go} />}
+        {shown.name === 'moves' && <MovesScreen sending={uploadJob} readOnly={me.role === 'auditor'} go={go} />}
         {shown.name === 'devices' && <DevicesScreen />}
         {shown.name === 'team' && <TeamScreen me={me} />}
-        {shown.name === 'account' && <AccountScreen me={me} go={go} onSignOut={signOut} />}
+        {shown.name === 'account' && <AccountScreen uploading={uploading !== null && uploading !== 'done'} me={me} go={go} onSignOut={signOut} />}
         {shown.name === 'password' && <PasswordScreen onBack={() => go({ name: 'account' })} />}
       </Shell>
     </>

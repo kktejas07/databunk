@@ -111,3 +111,20 @@ def tool_use(name, args, id="t1"):
 
 def final_text(text):
     return SimpleNamespace(stop_reason="end_turn", content=[SimpleNamespace(type="text", text=text)])
+
+
+NONCE = "n" * 48
+
+
+async def connect_cloud(client, owner, code="good-code", access="read"):
+    """Connects a Google Drive the way the app does. Returns the provider's query and the last answer."""
+    from urllib.parse import parse_qs, urlparse
+    from app.config import settings
+    settings.app_return_urls = ["https://app.example.test/", "databunk://auth"]
+    r = await client.post("/api/oauth/start", headers=auth(owner), json={
+        "provider": "google_drive", "access": access, "return_to": "https://app.example.test/", "nonce": NONCE})
+    assert r.status_code == 200, r.text
+    q = {k: v[0] for k, v in parse_qs(urlparse(r.json()["authorize_url"]).query).items()}
+    cb = await client.get("/api/oauth/google/callback", params={"code": code, "state": q["state"]})
+    ticket = cb.headers["location"].split("?connect_code=")[1]
+    return q, await client.post("/api/oauth/finish", headers=auth(owner), json={"code": ticket, "nonce": NONCE})

@@ -38,7 +38,6 @@ class Settings:
     # Servers (SFTP/WebDAV): by default addresses on private networks are refused, so a person cannot aim this server at its own network.
     allow_private_hosts = os.getenv("ALLOW_PRIVATE_HOSTS", "").lower() in ("1", "true", "yes")
     oauth_redirect_base = os.getenv("OAUTH_REDIRECT_BASE", "").rstrip("/")   # e.g. https://databunk-api.studentalumni.ai
-    app_return_url = os.getenv("APP_RETURN_URL", "")                         # where to send the person after Google or Microsoft
     cors_origins = [o.strip() for o in os.getenv("CORS_ORIGINS", "").split(",") if o.strip()]            # web app origins, e.g. https://app.studentalumni.ai
     app_return_urls = [o.strip() for o in os.getenv("APP_RETURN_URLS", "").split(",") if o.strip()]       # exact addresses sign-in may return to (web app address, databunk://auth)
     # "invite": only people with an invitation link can create a workspace (docker-compose.yml sets this). "open": anyone can.

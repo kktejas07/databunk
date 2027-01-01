@@ -23,7 +23,7 @@ export function parseQuery(url: string): Record<string, string> {
   for (const part of q.split('&')) {
     if (!part) continue;
     const [k, v = ''] = part.split('=');
-    out[decodeURIComponent(k)] = decodeURIComponent(v.replace(/\+/g, ' '));
+    try { out[decodeURIComponent(k)] = decodeURIComponent(v.replace(/\+/g, ' ')); } catch { /* a broken address: leave this part out */ }
   }
   return out;
 }
@@ -40,9 +40,12 @@ async function finish(params: Record<string, string>, nonce: string | null): Pro
   }
 }
 
+/** A secret only this app or browser knows, so that a code from somebody else's link is useless here. */
+export const newNonce = async () => Array.from(await Crypto.getRandomBytesAsync(24), (b) => b.toString(16).padStart(2, '0')).join('');
+
 /** Android and iOS: the system browser sheet opens Google and hands the result straight back. */
 async function nativeFlow(): Promise<Outcome> {
-  const nonce = Array.from(await Crypto.getRandomBytesAsync(24), (b) => b.toString(16).padStart(2, '0')).join('');
+  const nonce = await newNonce();
   const { authorize_url } = await googleStart(NATIVE_RETURN, nonce);
   const r = await WebBrowser.openAuthSessionAsync(authorize_url, NATIVE_RETURN);
   if (r.type !== 'success') return { ok: false, message: MESSAGES.cancelled };
@@ -51,8 +54,7 @@ async function nativeFlow(): Promise<Outcome> {
 
 /** Web: the page goes to Google and comes back to the same address. completeWebSignIn() picks up the result. */
 async function webStart(): Promise<Outcome> {
-  const bytes = window.crypto.getRandomValues(new Uint8Array(24));
-  const nonce = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  const nonce = await newNonce();
   window.sessionStorage.setItem(NONCE_KEY, nonce);
   const { authorize_url } = await googleStart(`${window.location.origin}/`, nonce);
   window.location.href = authorize_url;

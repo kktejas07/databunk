@@ -9,7 +9,7 @@ Rules:
   app instance knows, so a code planted by someone else is useless.
 """
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, HTTPException, Query
@@ -56,7 +56,7 @@ async def google_start(body: StartIn):
         raise HTTPException(400, "That return address is not allowed")
     state = secrets.token_urlsafe(32)
     await get_db().oauth_states.insert_one({"_id": state, "purpose": "login", "nonce": body.nonce, "return_to": body.return_to,
-                                            "expires_at": (now() + timedelta(minutes=STATE_MINUTES)).isoformat()})
+                                            "created": datetime.now(timezone.utc), "expires_at": (now() + timedelta(minutes=STATE_MINUTES)).isoformat()})
     q = {"client_id": settings.google_client_id, "redirect_uri": _redirect_uri(), "response_type": "code",
          "scope": "openid email", "state": state, "prompt": "select_account"}
     return {"authorize_url": f"{AUTH_URL}?{urlencode(q)}"}
@@ -97,7 +97,7 @@ async def google_callback(code: str | None = Query(None), state: str | None = Qu
         await db.users.update_one({"_id": user["_id"]}, {"$set": {"google_sub": sub}})
     code_out = secrets.token_urlsafe(32)
     await db.login_codes.insert_one({"_id": code_out, "user_id": user["_id"], "nonce": st["nonce"],
-                                     "expires_at": (now() + timedelta(seconds=CODE_SECONDS)).isoformat()})
+                                     "created": datetime.now(timezone.utc), "expires_at": (now() + timedelta(seconds=CODE_SECONDS)).isoformat()})
     return _back(st["return_to"], login_code=code_out)
 
 

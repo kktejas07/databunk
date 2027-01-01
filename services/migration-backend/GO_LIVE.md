@@ -24,7 +24,9 @@ The Postgres password for the coming-soon site was pasted in chat earlier. In Do
 | `CORS_ORIGINS` | the web app's address, for example `https://app.studentalumni.ai` |
 | `APP_RETURN_URLS` | `https://app.studentalumni.ai/,databunk://auth` (the web app's address **with** a slash at the end, then a comma) |
 
-4. Deploy. If the build fails, send me the build log.
+   `APP_RETURN_URLS` must be set before the web app is used: without it nobody can connect a cloud account or sign in with Google.
+
+4. Deploy this server **before** the web app, now and at every update. If the build fails, send me the build log.
 5. Check `https://app-api.studentalumni.ai/api/health` answers.
 
 ### The web app

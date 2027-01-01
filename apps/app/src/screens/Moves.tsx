@@ -10,7 +10,7 @@ import { Bar, Body, Button, Card, Empty, ErrorText, Fact, H1, H2, Loading, Row, 
 const msg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong');
 const label = (p: string | null) => (p === 'this_device' ? 'This device' : p === 'device' ? 'A paired device' : p ? providerName(p as never) : '');
 
-function stateOf(m: MoveRow): { text: string; short: string; tone: 'good' | 'warn' | 'bad' | 'info'; live: boolean; stopped: boolean } {
+function stateOf(m: MoveRow, sending: string | null): { text: string; short: string; tone: 'good' | 'warn' | 'bad' | 'info'; live: boolean; stopped: boolean } {
   const c = m.copy?.status;
   if (m.status === 'completed') return { text: 'Finished', short: 'Finished', tone: 'good', live: false, stopped: false };
   if (m.status === 'completed_with_errors') return { text: 'Finished, some files failed', short: 'Some failed', tone: 'bad', live: false, stopped: false };
@@ -20,12 +20,13 @@ function stateOf(m: MoveRow): { text: string; short: string; tone: 'good' | 'war
   if (c === 'cancelled') return { text: 'Stopped', short: 'Stopped', tone: 'warn', live: false, stopped: true };
   if (c === 'interrupted') return { text: 'Interrupted by a server restart', short: 'Stopped', tone: 'warn', live: false, stopped: true };
   if (c === 'failed') return { text: 'Stopped with an error', short: 'Stopped', tone: 'bad', live: false, stopped: true };
-  if (m.status === 'transferring') return { text: m.from_device ? 'Upload paused. Open Upload files to pick the files again' : 'Waiting to copy', short: 'Waiting', tone: 'info', live: false, stopped: false };
+  if (m.id === sending) return { text: 'Uploading from this device', short: 'Uploading', tone: 'info', live: true, stopped: false };
+  if (m.status === 'transferring') return { text: m.from_device ? 'Upload not finished. Its checked files are kept' : 'Waiting to copy', short: 'Waiting', tone: 'info', live: false, stopped: false };
   return { text: 'Plan not approved. Nothing was moved', short: 'Not started', tone: 'info', live: false, stopped: false };
 }
 
 /** `readOnly` is the auditor's first screen: every move and its report, and no buttons that change anything. */
-export function MovesScreen({ readOnly, go }: { readOnly?: boolean; go: (r: Route) => void }) {
+export function MovesScreen({ readOnly, sending, go }: { readOnly?: boolean; sending: string | null; go: (r: Route) => void }) {
   const [rows, setRows] = useState<MoveRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -37,7 +38,7 @@ export function MovesScreen({ readOnly, go }: { readOnly?: boolean; go: (r: Rout
   }, []);
   useEffect(() => { void load(); return () => { if (timer.current) clearInterval(timer.current); }; }, [load]);
   // While anything is copying, look again every few seconds.
-  const anyLive = rows?.some((m) => stateOf(m).live) ?? false;
+  const anyLive = rows?.some((m) => stateOf(m, sending).live) ?? false;
   useEffect(() => {
     if (timer.current) clearInterval(timer.current);
     timer.current = anyLive ? setInterval(() => { void load(); }, 3000) : null;
@@ -59,7 +60,7 @@ export function MovesScreen({ readOnly, go }: { readOnly?: boolean; go: (r: Rout
         ? <Empty title="No moves yet" text="Moves show here as soon as someone plans one." />
         : <Empty title="No moves yet" text="Pick an account, check it, and plan your first move." action="Go to cloud accounts" onPress={() => go({ name: 'accounts' })} />)}
       {rows?.map((m) => {
-        const s = stateOf(m);
+        const s = stateOf(m, sending);
         const done = m.status === 'completed' || m.status === 'completed_with_errors';
         return (
           <Card key={m.id}>
@@ -68,7 +69,7 @@ export function MovesScreen({ readOnly, go }: { readOnly?: boolean; go: (r: Rout
             <Bar label={s.text} detail={`${count(m.files.verified)} of ${count(m.files.verified + m.files.pending + m.files.failed)} files · ${bytes(m.bytes.verified)}`} pct={m.percent} color={m.files.failed ? colors.danger : colors.primary} />
             {m.files.failed > 0 && <Body style={{ color: colors.danger }}>{count(m.files.failed)} files failed</Body>}
             <ErrorText message={m.copy?.error ?? null} />
-            {!readOnly && s.live && m.copy?.status !== 'cancelling' && <Button kind="secondary" label="Stop copying" onPress={() => act(m.id, () => cancelBackground(m.id))} busy={busy === m.id} />}
+            {!readOnly && s.live && m.copy && m.copy.status !== 'cancelling' && m.id !== sending && <Button kind="secondary" label="Stop copying" onPress={() => act(m.id, () => cancelBackground(m.id))} busy={busy === m.id} />}
             {!readOnly && s.stopped && <Button label="Continue" onPress={() => act(m.id, () => continueBackground(m.id))} busy={busy === m.id} />}
             {done && <Button kind="secondary" label={report?.id === m.id ? 'Hide the report' : 'Show the report'} onPress={() => (report?.id === m.id ? setReport(null) : act(m.id, async () => setReport({ id: m.id, r: await readReport(m.id) })))} busy={busy === m.id} />}
             {report?.id === m.id && (
