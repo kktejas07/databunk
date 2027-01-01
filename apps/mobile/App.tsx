@@ -160,6 +160,12 @@ function ComingSoon() {
 
             <View style={styles.footer}>
               <Text style={styles.footerText}>{content.footer}</Text>
+              {Platform.OS === 'web' && content.legal ? (
+                <>
+                  <Text {...{ href: '/privacy' }} accessibilityRole="link" style={styles.footerLink}>Privacy policy</Text>
+                  <Text {...{ href: '/terms' }} accessibilityRole="link" style={styles.footerLink}>Terms of use</Text>
+                </>
+              ) : null}
               <Pressable
                 onPress={() => {
                   Linking.openURL(`mailto:${content.email}`).catch(() => undefined);

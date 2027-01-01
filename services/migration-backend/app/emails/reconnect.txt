@@ -1,0 +1,16 @@
+Subject: Reconnect your Google Drive to Databunk
+
+Hello {name},
+
+Google ends each connection to Databunk after 7 days while it reviews our app. These will end soon:
+
+{accounts}
+
+If you have finished moving your files, there is nothing to do.
+
+If you still need it, open Databunk and connect the same Google account again, with the same access as before:
+{app}
+
+Please do not press Disconnect first. If a move stops because the connection ended, connect again and then press Continue. Files that already arrived are not copied twice.
+
+The Databunk team

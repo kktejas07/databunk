@@ -58,7 +58,7 @@ async def google_start(body: StartIn):
     await get_db().oauth_states.insert_one({"_id": state, "purpose": "login", "nonce": body.nonce, "return_to": body.return_to,
                                             "expires_at": (now() + timedelta(minutes=STATE_MINUTES)).isoformat()})
     q = {"client_id": settings.google_client_id, "redirect_uri": _redirect_uri(), "response_type": "code",
-         "scope": "openid email profile", "state": state, "prompt": "select_account"}
+         "scope": "openid email", "state": state, "prompt": "select_account"}
     return {"authorize_url": f"{AUTH_URL}?{urlencode(q)}"}
 
 

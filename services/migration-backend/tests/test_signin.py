@@ -39,7 +39,7 @@ async def sign_in(client, return_to=WEB, nonce=NONCE):
     r = await client.post("/api/auth/google/start", json={"return_to": return_to, "nonce": nonce})
     assert r.status_code == 200, r.text
     q = {k: v[0] for k, v in parse_qs(urlparse(r.json()["authorize_url"]).query).items()}
-    assert q["scope"] == "openid email profile"                 # identity only, never Drive
+    assert q["scope"] == "openid email"                 # identity only, never Drive
     cb = await client.get("/api/auth/google/callback", params={"code": "c", "state": q["state"]})
     return cb, {k: v[0] for k, v in parse_qs(urlparse(cb.headers.get("location", "")).query).items()}
 

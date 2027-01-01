@@ -136,7 +136,7 @@ async def test_disconnect_revokes_and_deletes(client, monkeypatch):
     owner, _ = await register(client, "o8@acme.test", "o8")
     await connect(client, owner, g, access="full")
     cid = (await client.get("/api/connections", headers=auth(owner))).json()[0]["_id"]
-    assert (await client.delete(f"/api/connections/{cid}", headers=auth(owner))).json() == {"disconnected": True}
+    assert (await client.delete(f"/api/connections/{cid}", headers=auth(owner))).json() == {"disconnected": True, "revoked": True}
     assert g.revoked == ["RT-secret"] and await client.database.cloud_connections.count_documents({}) == 0
     assert (await client.get("/api/audit/verify", headers=auth(owner))).json()["ok"] is True
 

@@ -236,3 +236,17 @@ def test_waits_match_the_limit_that_was_hit():
         return e.value.retry_after_seconds
     assert wait(403, "userRateLimitExceeded") == 60 and wait(429, "rateLimitExceeded") == 60
     assert wait(403, "dailyLimitExceeded") == 3600 and wait(429, "rateLimitExceeded", **{"Retry-After": "5"}) == 5
+
+
+async def test_files_that_are_already_in_the_new_drive_are_not_copied_twice(client, google):
+    src, dst = google["src"], google["dst"]
+    for sim in (src, dst):
+        docs = sim.add("docs")
+        sim.add("same.txt", docs, data=b"identical")
+    src.add("changed.txt", docs, data=b"new text")
+    dst.add("changed.txt", docs, data=b"old text")
+    _, copy, report = await plan(client)
+    s = await copy()
+    assert (s["status"], s["verified"], s["failed"]) == ("done", 2, 0)
+    # The identical file stays single; a different file with the same name is added next to it, never replaced.
+    assert dst.tree() == [("docs/changed.txt", b"new text"), ("docs/changed.txt", b"old text"), ("docs/same.txt", b"identical")]

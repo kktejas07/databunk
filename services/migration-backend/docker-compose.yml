@@ -17,6 +17,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET to a long random value}
       TOKEN_ENC_KEY: ${TOKEN_ENC_KEY:?Set TOKEN_ENC_KEY (see apps/app/README.md). Keep a copy somewhere safe}
       OAUTH_REDIRECT_BASE: ${OAUTH_REDIRECT_BASE:?Set OAUTH_REDIRECT_BASE to this backend's public address}
+      SIGNUP: ${SIGNUP:-invite}          # invite: only people you invited (python -m app.beta invite); open: anyone
       CORS_ORIGINS: ${CORS_ORIGINS:-}
       APP_RETURN_URLS: ${APP_RETURN_URLS:-}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}

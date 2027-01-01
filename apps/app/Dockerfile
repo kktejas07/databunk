@@ -16,6 +16,10 @@ ARG EXPO_PUBLIC_API_URL
 ENV EXPO_PUBLIC_API_URL=$EXPO_PUBLIC_API_URL
 RUN test -n "$EXPO_PUBLIC_API_URL" || (echo "Set the build argument EXPO_PUBLIC_API_URL to the backend address" && exit 1)
 
+# Optional: the public site with /privacy and /terms, linked from the sign-up form.
+ARG EXPO_PUBLIC_SITE_URL=
+ENV EXPO_PUBLIC_SITE_URL=$EXPO_PUBLIC_SITE_URL
+
 RUN npx expo export --platform web --output-dir dist --clear
 
 FROM nginx:1.27-alpine

@@ -69,10 +69,10 @@ async def disconnect(conn_id: str, user: dict = Depends(can_admin)):
     conn = await db.cloud_connections.find_one({"_id": conn_id, "org_id": user["org_id"]})
     if not conn:
         raise HTTPException(404, "Connection not found")
-    await oauth.revoke(conn)
+    revoked = await oauth.revoke(conn)
     await db.cloud_connections.delete_one({"_id": conn_id})
-    await audit.record(db, user["org_id"], user["_id"], "cloud_disconnected", conn_id, {"provider": conn["provider"]})
-    return {"disconnected": True}
+    await audit.record(db, user["org_id"], user["_id"], "cloud_disconnected", conn_id, {"provider": conn["provider"], "revoked": revoked})
+    return {"disconnected": True, "revoked": revoked}
 
 
 # ---------------------------------------------------------------- catalog
