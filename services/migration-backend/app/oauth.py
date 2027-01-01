@@ -12,6 +12,7 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException
 
+from .cloudcopy import ProviderError
 from .config import settings
 from .security import new_id, now
 
@@ -111,8 +112,13 @@ async def start(db, user: dict, provider: str, access: str, return_to: str, nonc
 
 async def _token_call(provider: str, data: dict) -> dict:
     cfg = _config(provider)
-    async with http_client() as c:
-        r = await c.post(cfg["token_url"], data={**data, "client_id": cfg["id"](), "client_secret": cfg["secret"]()})
+    try:
+        async with http_client() as c:
+            r = await c.post(cfg["token_url"], data={**data, "client_id": cfg["id"](), "client_secret": cfg["secret"]()})
+    except httpx.HTTPError:
+        raise ProviderError("sign-in service not reached") from None
+    if r.status_code == 429 or r.status_code >= 500:
+        raise ProviderError("sign-in service has a problem")    # says nothing about this account, so it must not be marked as signed out
     body = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
     if r.status_code != 200:
         return {"error": body.get("error", f"http_{r.status_code}")}

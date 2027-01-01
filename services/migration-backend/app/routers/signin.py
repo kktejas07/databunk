@@ -12,6 +12,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
+import httpx
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field
@@ -74,13 +75,16 @@ async def google_callback(code: str | None = Query(None), state: str | None = Qu
         return HTMLResponse(_PAGE.format(title="Sign-in expired", text="Start again from the app."), 400)
     if error or not code:
         return _back(st["return_to"], sign_in="cancelled")
-    async with oauth.http_client() as c:
-        tok = await c.post("https://oauth2.googleapis.com/token", data={
-            "grant_type": "authorization_code", "code": code, "redirect_uri": _redirect_uri(),
-            "client_id": settings.google_client_id, "client_secret": settings.google_client_secret})
-        if tok.status_code != 200 or "access_token" not in tok.json():
-            return _back(st["return_to"], sign_in="failed")
-        info = await c.get(USERINFO_URL, headers={"Authorization": f"Bearer {tok.json()['access_token']}"})
+    try:
+        async with oauth.http_client() as c:
+            tok = await c.post("https://oauth2.googleapis.com/token", data={
+                "grant_type": "authorization_code", "code": code, "redirect_uri": _redirect_uri(),
+                "client_id": settings.google_client_id, "client_secret": settings.google_client_secret})
+            if tok.status_code != 200 or "access_token" not in tok.json():
+                return _back(st["return_to"], sign_in="failed")
+            info = await c.get(USERINFO_URL, headers={"Authorization": f"Bearer {tok.json()['access_token']}"})
+    except httpx.HTTPError:
+        return _back(st["return_to"], sign_in="failed")
     if info.status_code != 200:
         return _back(st["return_to"], sign_in="failed")
     p = info.json()
