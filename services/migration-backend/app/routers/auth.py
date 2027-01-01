@@ -6,13 +6,14 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+from pymongo import ReturnDocument
 
 from .. import audit, invites, resets
 from ..config import settings
 from ..db import get_db
 from ..security import (
     can_admin, current_user, decode_token, hash_password, make_token, new_id, now,
-    public, verify_password,
+    public, same_password, verify_password,
 )
 
 router = APIRouter(tags=["auth"])
@@ -108,12 +109,14 @@ async def _remember(db, user: dict, request: Request):
         await db.users.update_one({"_id": user["_id"]}, {"$set": {"known_places": [p for p in places if p != here][-4:] + [here]}})
 
 
+NOBODY = hash_password(new_id())     # checked when there is no password to check, so the answer takes as long either way
 SIGNED_IN = "signed in"         # stands in for the address when someone who is signed in changes their password
 
 
 async def _password_ok(db, email: str, password: str, request: Request, signed_in: bool = False) -> dict:
     """The person with this email and password. Slows down guessing, counted per email AND caller, so a stranger's wrong guesses do
-    not keep the real person out. A much higher limit per email holds back guesses from many places at once; it does not apply to a
+    not keep the real person out. A much higher limit per email holds back guesses from many places at once, and a limit per
+    caller holds back one place trying many emails; these two do not apply to a
     place this person signed in from before, nor to someone who is signed in. Unknown emails count the same way, so the answer never
     reveals whether an account exists. A right password clears the count of this caller only."""
     ip = SIGNED_IN if signed_in else _network(request)
@@ -122,16 +125,22 @@ async def _password_ok(db, email: str, password: str, request: Request, signed_i
     # Written down before the password is checked, so guesses sent at the same moment all count.
     attempt = {"_id": new_id(), "email": email, "ip": ip, "at": time.time(), "created": now()}
     await db.login_failures.insert_one(attempt)
+    since = time.time() - settings.login_window_seconds
     others = [f async for f in db.login_failures.find(
-        {"email": email, "at": {"$gt": time.time() - settings.login_window_seconds}, "_id": {"$ne": attempt["_id"]}}).sort("at", 1)]
+        {"email": email, "at": {"$gt": since}, "_id": {"$ne": attempt["_id"]}}).sort("at", 1)]
     mine = [f for f in others if f["ip"] == ip]
-    limits = [(mine, settings.login_max_failures)] + ([] if known else [(others, settings.login_max_failures_total)])
+    limits = [(mine, settings.login_max_failures)]
+    if not known:
+        place = [f async for f in db.login_failures.find({"ip": ip, "at": {"$gt": since}, "_id": {"$ne": attempt["_id"]}})
+                 .sort("at", -1).limit(settings.login_max_failures_place)][::-1]
+        limits += [(others, settings.login_max_failures_total), (place, settings.login_max_failures_place)]
     for failures, limit in limits:
         if len(failures) >= limit:
             await db.login_failures.delete_one({"_id": attempt["_id"]})
             wait = max(1, int(failures[-limit]["at"] + settings.login_window_seconds - time.time()))
             raise HTTPException(429, "Too many wrong passwords. Try again later.", headers={"Retry-After": str(wait)})
-    if not user or not user.get("password") or not verify_password(password, user["password"]):
+    stored = user.get("password") if user else None
+    if not verify_password(password, stored or NOBODY) or not stored:
         raise HTTPException(401, "Wrong email or password")
     await db.login_failures.delete_many({"email": email, "ip": ip})
     return user
@@ -146,9 +155,13 @@ async def login(body: Login, request: Request):
     return await issue_tokens(db, user)
 
 
-async def _new_password(db, user: dict, password: str, action: str, request: Request) -> dict:
-    """Saves the password and ends every other sign-in. An access token already handed out still runs out by itself (30 minutes)."""
-    await db.users.update_one({"_id": user["_id"]}, {"$set": {"password": hash_password(password)}})
+async def _new_password(db, user: dict, password: str, action: str, request: Request, seen: dict | None = None) -> dict:
+    """Saves the password and ends every other sign-in. The raised version refuses all older tokens, also one being issued right now.
+    `seen`: save only if the account still looks like this, so a change with the old password cannot undo a reset."""
+    user = await db.users.find_one_and_update({"_id": user["_id"], **(seen or {})}, {
+        "$set": {"password": hash_password(password)}, "$inc": {"password_version": 1}}, return_document=ReturnDocument.AFTER)
+    if not user:
+        raise HTTPException(401, "The password was changed. Sign in again.")
     await db.refresh_tokens.delete_many({"user_id": user["_id"]})
     await db.password_resets.delete_many({"user_id": user["_id"]})
     await db.login_failures.delete_many({"email": user["email"]})
@@ -173,7 +186,7 @@ async def change_password(body: PasswordChange, request: Request, user: dict = D
         if e.status_code == 401:                # 401 would make the app think the sign-in itself has ended
             raise HTTPException(400, "The current password is not right.")
         raise
-    return await _new_password(db, user, body.new, "password_changed", request)
+    return await _new_password(db, user, body.new, "password_changed", request, seen={"password_version": user.get("password_version")})
 
 
 class PasswordReset(BaseModel):
@@ -203,6 +216,8 @@ async def refresh(body: Refresh):
     user = await db.users.find_one({"_id": data["sub"]})
     if not user:
         raise HTTPException(401, "User no longer exists")
+    if not same_password(data, user):
+        raise HTTPException(401, "The password was changed. Sign in again.")
     return await issue_tokens(db, user)
 
 

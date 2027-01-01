@@ -6,6 +6,7 @@ from test_team import add
 
 from app import beta
 from app.config import settings
+from app.routers import auth as auth_routes
 
 OLD, NEW = "correct-horse-battery", "a-new-long-password"
 
@@ -81,3 +82,40 @@ async def test_someone_locked_out_or_without_a_password_can_use_the_link(client,
     code = await link(client, "g@x.test")
     assert (await client.post("/api/auth/reset", json={"code": code, "password": NEW})).status_code == 200
     assert await login(client, "g@x.test", NEW) == 200
+
+
+async def test_a_reset_ends_every_sign_in_at_once_even_one_being_renewed_right_then(client, monkeypatch):
+    access, refresh = await register(client, "a@x.test")
+    code = await link(client, "a@x.test")
+    real, late = auth_routes.issue_tokens, {}
+
+    async def slow(db, user):                       # a renewal that read the account before the reset and answers after it
+        if not late:
+            late["started"] = True
+            r = await client.post("/api/auth/reset", json={"code": code, "password": NEW})
+            late["reset"] = r.json()
+        return await real(db, user)
+    monkeypatch.setattr(auth_routes, "issue_tokens", slow)
+    stolen = (await client.post("/api/auth/refresh", json={"refresh_token": refresh})).json()
+    for token in (access, stolen["access_token"]):
+        assert (await client.get("/api/auth/me", headers=auth(token))).status_code == 401
+    assert (await client.post("/api/auth/refresh", json={"refresh_token": stolen["refresh_token"]})).status_code == 401
+    me = await client.get("/api/auth/me", headers=auth(late["reset"]["access_token"]))
+    assert me.status_code == 200 and "password_version" not in me.json()
+    assert (await client.post("/api/auth/refresh", json={"refresh_token": late["reset"]["refresh_token"]})).status_code == 200
+
+
+async def test_a_change_with_the_old_password_cannot_undo_a_reset(client, monkeypatch):
+    access, _ = await register(client, "a@x.test")
+    code = await link(client, "a@x.test")
+    real = auth_routes._password_ok
+
+    async def checked_then_reset(*a, **k):
+        user = await real(*a, **k)
+        assert (await client.post("/api/auth/reset", json={"code": code, "password": NEW})).status_code == 200
+        return user
+    monkeypatch.setattr(auth_routes, "_password_ok", checked_then_reset)
+    r = await client.post("/api/auth/password", headers=auth(access), json={"current": OLD, "new": "the-thiefs-password"})
+    assert r.status_code == 401
+    monkeypatch.setattr(auth_routes, "_password_ok", real)
+    assert (await login(client, "a@x.test", "the-thiefs-password"), await login(client, "a@x.test", NEW)) == (401, 200)

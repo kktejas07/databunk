@@ -27,6 +27,7 @@ async def ensure_indexes(db):
     # MongoDB only expires documents by a real date field, so failure records carry one ("created") next to the number "at".
     await db.login_failures.create_index("created", expireAfterSeconds=86400)
     await db.login_failures.create_index([("email", 1), ("at", 1)])
+    await db.login_failures.create_index([("ip", 1), ("at", 1)])
     await db.pair_failures.create_index("created", expireAfterSeconds=86400)
     await db.users.create_index("email", unique=True)
     await db.invites.create_index("email", unique=True)

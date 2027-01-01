@@ -56,10 +56,16 @@ def make_token(user: dict, kind: str) -> tuple[str, str]:
         "org": user["org_id"],
         "role": user["role"],
         "kind": kind,
+        "pv": user.get("password_version", 0),
         "jti": jti,
         "exp": now() + life,
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm="HS256"), jti
+
+
+def same_password(data: dict, user: dict) -> bool:
+    """False for a token made before the person's last password change or reset."""
+    return data.get("pv", 0) == user.get("password_version", 0)
 
 
 def decode_token(token: str, kind: str) -> dict:
@@ -80,6 +86,8 @@ async def current_user(creds: HTTPAuthorizationCredentials = Depends(_bearer)) -
     user = await get_db().users.find_one({"_id": data["sub"]})
     if not user:
         raise HTTPException(401, "User no longer exists")
+    if not same_password(data, user):
+        raise HTTPException(401, "The password was changed. Sign in again.")
     return user
 
 
@@ -101,6 +109,6 @@ can_admin = require_roles(*MANAGES)
 
 def public(doc: dict) -> dict:
     """Shape a stored document for an API response."""
-    out = {k: v for k, v in doc.items() if k not in ("_id", "password", "code_hash", "google_sub", "known_places")}
+    out = {k: v for k, v in doc.items() if k not in ("_id", "password", "code_hash", "google_sub", "known_places", "password_version")}
     out["id"] = doc["_id"]
     return out

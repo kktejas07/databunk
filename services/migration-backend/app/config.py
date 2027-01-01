@@ -13,6 +13,7 @@ class Settings:
     pairing_seconds = int(os.getenv("PAIRING_SECONDS", "300"))
     login_max_failures = int(os.getenv("LOGIN_MAX_FAILURES", "8"))      # wrong passwords per email and caller within the window
     login_max_failures_total = int(os.getenv("LOGIN_MAX_FAILURES_TOTAL", "100"))   # the same per email, from all unknown places together
+    login_max_failures_place = int(os.getenv("LOGIN_MAX_FAILURES_PLACE", "50"))     # from one unknown place, over all emails
     login_window_seconds = int(os.getenv("LOGIN_WINDOW_SECONDS", "900"))  # keep under one day: records expire then
     max_chunk_bytes = int(os.getenv("MAX_CHUNK_BYTES", str(64 * 1024 * 1024)))  # hard cap on one uploaded chunk
     pairing_max_failures = int(os.getenv("PAIRING_MAX_FAILURES", "5"))
