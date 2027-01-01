@@ -117,8 +117,9 @@ export async function inviteOnly(): Promise<boolean> {
 }
 
 export const listConnections = () => api<Connection[]>('/connections');
-export const startConnect = (provider: 'google_drive' | 'onedrive' | 'dropbox', access: Connection['access'], return_to: string) =>
-  api<{ authorize_url: string }>('/oauth/start', { method: 'POST', body: JSON.stringify({ provider, access, return_to }) });
+export const startConnect = (provider: 'google_drive' | 'onedrive' | 'dropbox', access: Connection['access'], return_to: string, nonce: string) =>
+  api<{ authorize_url: string }>('/oauth/start', { method: 'POST', body: JSON.stringify({ provider, access, return_to, nonce }) });
+export const finishConnect = (code: string, nonce: string) => api<Connection>('/oauth/finish', { method: 'POST', body: JSON.stringify({ code, nonce }) });
 
 // ---- What can be connected, and the non-sign-in ways to connect ----
 export type ProviderInfo = { id: string; label: string; kind: 'oauth' | 'aws_role' | 'password' | 'device'; available: boolean; note: string };

@@ -53,12 +53,16 @@ async def test_catalog_says_what_is_ready(client, monkeypatch):
     assert items["dropbox"]["available"]
 
 
+BACK = {"return_to": "https://app.example.test/", "nonce": "n" * 48}
+
+
 async def test_dropbox_sign_in_asks_for_offline_access_and_least_scope(client, monkeypatch):
+    monkeypatch.setattr(settings, "app_return_urls", [BACK["return_to"]])
     owner, _ = await register(client)
-    r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "dropbox"})
+    r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "dropbox", **BACK})
     assert r.status_code == 503
     monkeypatch.setattr(settings, "dropbox_client_id", "dcid"); monkeypatch.setattr(settings, "dropbox_client_secret", "dsec")
-    r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "dropbox", "access": "read"})
+    r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "dropbox", "access": "read", **BACK})
     u = urlparse(r.json()["authorize_url"]); q = {k: v[0] for k, v in parse_qs(u.query).items()}
     assert u.netloc == "www.dropbox.com" and q["token_access_type"] == "offline" and q["redirect_uri"] == "https://api.test/api/oauth/dropbox/callback"
     assert "files.content.write" not in q["scope"] and "files.content.read" in q["scope"]

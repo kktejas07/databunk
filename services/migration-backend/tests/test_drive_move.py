@@ -5,7 +5,7 @@ import httpx
 import pytest
 from urllib.parse import parse_qs, urlparse
 
-from conftest import auth, register
+from conftest import connect_cloud, auth, register
 from test_connectors import DriveSim, H
 from test_oauth import FakeGoogle, configure
 
@@ -78,9 +78,7 @@ def google(monkeypatch):
 
 
 async def connect(client, owner, name, access):
-    r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "google_drive", "access": access})
-    state = parse_qs(urlparse(r.json()["authorize_url"]).query)["state"][0]
-    return await client.get("/api/oauth/google/callback", params={"code": name, "state": state})
+    return (await connect_cloud(client, owner, name, access))[1]
 
 
 async def plan(client, export=False):

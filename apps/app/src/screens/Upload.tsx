@@ -44,7 +44,7 @@ async function sendFile(jobId: string, fileId: string, f: LocalFile, chunks: num
 }
 
 /** `onState` tells the menu how far an upload is, and null when there is nothing to lose by leaving. */
-export function UploadScreen({ onState, go }: { onState: (s: string | null) => void; go: (r: Route) => void }) {
+export function UploadScreen({ onState, onSending, go }: { onState: (s: string | null) => void; onSending: (jobId: string | null) => void; go: (r: Route) => void }) {
   const [stage, setStage] = useState<Stage>('setup');
   const [targets, setTargets] = useState<Connection[] | null>(null);
   const [target, setTarget] = useState<Connection | null>(null);
@@ -73,6 +73,9 @@ export function UploadScreen({ onState, go }: { onState: (s: string | null) => v
 
   const state = stage === 'setup' ? null : stage === 'sending' ? (paused ? 'paused' : `${progress?.percent ?? 0}%`) : stage === 'done' ? 'done' : stage === 'preparing' ? 'checking' : 'ready';
   useEffect(() => { onState(state); }, [state, onState]);
+  const sending = stage === 'sending' && !paused ? jobId : null;
+  useEffect(() => { onSending(sending); }, [sending, onSending]);
+  useEffect(() => () => onSending(null), [onSending]);
   // Closing the tab would stop these, so the browser asks first.
   const atRisk = stage === 'preparing' || (stage === 'sending' && !paused);
   useEffect(() => {

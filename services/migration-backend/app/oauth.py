@@ -5,7 +5,7 @@ are fetched when needed and kept only in memory. The client secret and the key l
 A person can disconnect at any time; that deletes the stored token and asks the provider to revoke it.
 """
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 import httpx
@@ -93,22 +93,17 @@ def _config(provider: str) -> dict:
     return cfg
 
 
+TICKET_SECONDS = 120
 EXPIRED = "This sign-in link expired. Start again from the app."
 
 
-class NotConnected(HTTPException):
-    """`code` is the short word the app gets in the address; the app has its own text for each."""
-    def __init__(self, code: str, detail: str):
-        super().__init__(400, detail)
-        self.code = code
-
-
-async def start(db, user: dict, provider: str, access: str, return_to: str | None = None) -> str:
+async def start(db, user: dict, provider: str, access: str, return_to: str, nonce: str) -> str:
     cfg = _config(provider)
     _fernet()                                           # fail early if the key is missing
     state = secrets.token_urlsafe(32)
     await db.oauth_states.insert_one({"_id": state, "user_id": user["_id"], "org_id": user["org_id"], "provider": provider,
-                                      "access": access, "return_to": return_to, "expires_at": (now() + timedelta(minutes=STATE_MINUTES)).isoformat()})
+                                      "access": access, "return_to": return_to, "nonce": nonce, "created": datetime.now(timezone.utc),
+                                      "expires_at": (now() + timedelta(minutes=STATE_MINUTES)).isoformat()})
     params = {"client_id": cfg["id"](), "redirect_uri": redirect_uri(provider), "response_type": "code",
               "scope": " ".join(cfg["scopes"][access]), "state": state, **cfg["extra"]}
     return f"{cfg['auth_url']}?{urlencode(params)}"
@@ -139,23 +134,36 @@ async def _who(provider: str, access_token: str) -> str | None:
         return None
 
 
-async def finish(db, state: str, code: str) -> dict:
-    """Called by the provider's redirect. The one-time state ties the call to the person who started it."""
-    st = await db.oauth_states.find_one_and_delete({"_id": state, "purpose": {"$exists": False}})   # drive connection states only
+async def hold(db, st: dict, code: str) -> str:
+    """The provider's redirect connects nothing by itself. It keeps the provider's answer for two
+    minutes and gives that browser a new one-time code. Only the person who started, in the browser they started in, can use it."""
+    ticket = secrets.token_urlsafe(32)
+    await db.oauth_states.insert_one({**{k: st[k] for k in ("user_id", "org_id", "provider", "access", "nonce")}, "_id": ticket,
+                                      "purpose": "connect", "code": seal(code), "created": datetime.now(timezone.utc),
+                                      "expires_at": (now() + timedelta(seconds=TICKET_SECONDS)).isoformat()})
+    return ticket
+
+
+async def finish(db, user: dict, ticket: str, nonce: str) -> dict:
+    """Called by the app, signed in, after the provider's redirect brought the person back to it."""
+    st = await db.oauth_states.find_one_and_delete({"_id": ticket, "purpose": "connect"})
     if not st or st["expires_at"] < now().isoformat():
-        raise NotConnected("expired", EXPIRED)
+        raise HTTPException(400, EXPIRED)
+    if st["user_id"] != user["_id"] or st["org_id"] != user["org_id"] or not secrets.compare_digest(st["nonce"].encode(), nonce.encode()):
+        raise HTTPException(403, "This was started by someone else or in another browser, so nothing was connected.")
+    code = unseal(st["code"])
     tok = await _token_call(st["provider"], {"grant_type": "authorization_code", "code": code,
                                              "redirect_uri": redirect_uri(st["provider"])})
     if "error" in tok or not tok.get("access_token"):
-        raise NotConnected("failed", "The provider did not accept the sign-in.")
+        raise HTTPException(400, "The provider did not accept the sign-in.")
     if not tok.get("refresh_token"):
-        raise NotConnected("no_lasting_access", "The provider gave no long-lived access. Remove Databunk from your account's connected apps and try again.")
+        raise HTTPException(400, "The provider gave no long-lived access. Remove Databunk from your account's connected apps and try again.")
     if st["provider"] == "google_drive" and "scope" in tok:
         # Google lets people untick single permissions and still signs them in. Without Drive access nothing here can work.
         granted = set(tok["scope"].split())
         full = PROVIDERS["google_drive"]["scopes"]["full"][0]
         if full not in granted and not (st["access"] == "read" and PROVIDERS["google_drive"]["scopes"]["read"][0] in granted):
-            raise NotConnected("drive_not_ticked", "Google Drive access was not ticked on Google's page. Connect again and tick the Google Drive box.")
+            raise HTTPException(400, "Google Drive access was not ticked on Google's page. Connect again and tick the Google Drive box.")
     conn = {"_id": new_id(), "org_id": st["org_id"], "user_id": st["user_id"], "provider": st["provider"],
             "access": st["access"], "account": await _who(st["provider"], tok["access_token"]),
             "refresh_token": seal(tok["refresh_token"]), "status": "connected", "created_at": now().isoformat(),

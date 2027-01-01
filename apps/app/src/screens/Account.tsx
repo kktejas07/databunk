@@ -2,7 +2,7 @@ import { View } from 'react-native';
 import { Me } from '../api';
 import { Route } from '../router';
 import { allowed, roleName } from '../Shell';
-import { Body, Button, Card, H1, H2, useWide } from '../ui';
+import { Body, Button, Card, Confirm, H1, H2, useWide } from '../ui';
 
 const CAN: Record<Me['role'], string> = {
   owner: 'You can do everything, including making other people admins.',
@@ -12,7 +12,7 @@ const CAN: Record<Me['role'], string> = {
   auditor: 'You can read every move and its report. You cannot change anything.',
 };
 
-export function AccountScreen({ me, go, onSignOut }: { me: Me; go: (r: Route) => void; onSignOut: () => void }) {
+export function AccountScreen({ me, uploading, go, onSignOut }: { me: Me; uploading: boolean; go: (r: Route) => void; onSignOut: () => void }) {
   const wide = useWide();
   const can = allowed(me);
   return (
@@ -26,7 +26,9 @@ export function AccountScreen({ me, go, onSignOut }: { me: Me; go: (r: Route) =>
       {!wide && can.includes('team') && <Button kind="secondary" label="Team" onPress={() => go({ name: 'team' })} />}
       {!wide && can.includes('devices') && <Button kind="secondary" label="Devices" onPress={() => go({ name: 'devices' })} />}
       <Button kind="secondary" label="Change password" onPress={() => go({ name: 'password' })} />
-      <Button kind="secondary" label="Sign out" onPress={onSignOut} />
+      {uploading
+        ? <Confirm label="Sign out" question="Files are being uploaded from this device. Signing out stops that, and you would have to pick the files again." yes="Stop and sign out" onYes={onSignOut} />
+        : <Button kind="secondary" label="Sign out" onPress={onSignOut} />}
     </View>
   );
 }

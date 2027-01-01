@@ -2,11 +2,14 @@ import httpx
 from cryptography.fernet import Fernet
 from urllib.parse import parse_qs, urlparse
 
-from conftest import auth, register
+from conftest import NONCE, connect_cloud, auth, register
 
 from app import cloudcopy, oauth
 from app.config import settings
 from test_health import FakeDrive, rf
+
+
+WEB = "https://app.example.test/"
 
 
 class FakeGoogle:
@@ -38,23 +41,20 @@ class FakeGoogle:
 
 def configure(monkeypatch, google):
     for k, v in {"google_client_id": "cid", "google_client_secret": "csecret", "oauth_redirect_base": "https://api.test",
-                 "token_enc_key": Fernet.generate_key().decode(), "app_return_url": ""}.items():
+                 "token_enc_key": Fernet.generate_key().decode()}.items():
         monkeypatch.setattr(settings, k, v)
     monkeypatch.setattr(oauth, "http_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(google.handler)))
 
 
 async def connect(client, owner, google, access="read"):
-    r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "google_drive", "access": access})
-    assert r.status_code == 200, r.text
-    url = urlparse(r.json()["authorize_url"])
-    q = {k: v[0] for k, v in parse_qs(url.query).items()}
-    return q, await client.get("/api/oauth/google/callback", params={"code": "good-code", "state": q["state"]})
+    return await connect_cloud(client, owner, access=access)
 
 
 async def test_not_set_up_gives_clear_error(client, monkeypatch):
     monkeypatch.setattr(settings, "google_client_id", "")
     owner, _ = await register(client, "o1@acme.test", "o1")
-    r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "google_drive"})
+    monkeypatch.setattr(settings, "app_return_urls", [WEB])
+    r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "google_drive", "return_to": WEB, "nonce": NONCE})
     assert r.status_code == 503 and "not set up" in r.json()["detail"]
 
 
@@ -64,7 +64,7 @@ async def test_connect_stores_only_an_encrypted_refresh_token_and_is_audited(cli
     q, cb = await connect(client, owner, g)
     assert q["scope"] == "https://www.googleapis.com/auth/drive.readonly" and q["access_type"] == "offline"
     assert q["redirect_uri"] == "https://api.test/api/oauth/google/callback" and q["client_id"] == "cid"
-    assert cb.status_code == 200 and "Connected" in cb.text
+    assert cb.status_code == 200 and cb.json()["account"] == "me@gmail.com" and "RT-secret" not in cb.text
     stored = await client.database.cloud_connections.find_one({})
     assert "RT-secret" not in str(stored) and "AT1" not in str(stored)
     assert oauth.unseal(stored["refresh_token"]) == "RT-secret"
@@ -159,22 +159,40 @@ async def test_cors_only_for_listed_origins():
         importlib.reload(m)
 
 
-async def test_the_person_goes_back_to_the_app_with_a_short_word(client, monkeypatch):
+async def test_only_the_person_who_started_can_finish_and_only_in_the_same_browser(client, monkeypatch):
     g = FakeGoogle(); configure(monkeypatch, g)
-    web = "https://app.example.test/"
-    monkeypatch.setattr(settings, "app_return_urls", [web, "databunk://auth"])
+    monkeypatch.setattr(settings, "app_return_urls", [WEB, "databunk://auth"])
     owner, _ = await register(client, "back@acme.test", "back")
+    other, _ = await register(client, "other@other.test", "other")
+    db = client.database
 
-    async def go(return_to, **params):
-        r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "google_drive", "return_to": return_to})
+    async def redirect(return_to=WEB, **params):
+        r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "google_drive", "return_to": return_to, "nonce": NONCE})
         assert r.status_code == 200, r.text
         state = parse_qs(urlparse(r.json()["authorize_url"]).query)["state"][0]
-        return (await client.get("/api/oauth/google/callback", params={"state": state, **params})).headers.get("location")
-    assert await go(web, code="good-code") == f"{web}?connected=google_drive"
-    assert await go("databunk://auth", code="good-code") == "databunk://auth?connected=google_drive"
-    assert await go(web, error="<script>") == f"{web}?connect_error=denied"
-    g.no_refresh_token = True
-    assert await go(web, code="good-code") == f"{web}?connect_error=no_lasting_access"
-    assert await client.database.oauth_states.count_documents({}) == 0
-    r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "google_drive", "return_to": "https://evil.test/"})
+        to = (await client.get("/api/oauth/google/callback", params={"state": state, **params})).headers["location"]
+        return to, state
+
+    async def finish(who, ticket, nonce=NONCE):
+        return (await client.post("/api/oauth/finish", headers=auth(who) if who else {}, json={"code": ticket, "nonce": nonce})).status_code
+    assert (await redirect(error="<script>"))[0] == f"{WEB}?connect_error=denied"
+    for who, nonce, want in ((other, NONCE, 403), (owner, "x" * 48, 403), (owner, "é" * 40, 403), (None, NONCE, 401)):
+        to, state = await redirect(code="good-code")
+        held = await db.oauth_states.find_one({"purpose": "connect"})
+        assert "good-code" not in str(held) and await db.cloud_connections.count_documents({}) == 0      # the redirect connects nothing
+        assert await finish(owner, state) == 400                                                         # the known state is not the code
+        ticket = to.split("connect_code=")[1]
+        assert await finish(who, ticket, nonce) == want
+        if want == 403:
+            assert await finish(owner, ticket) == 400                                                    # a refused code is used up
+        await db.oauth_states.delete_many({})
+    to, _ = await redirect("databunk://auth", code="good-code")
+    assert to.startswith("databunk://auth?connect_code=")
+    ticket = to.split("connect_code=")[1]
+    await db.oauth_states.update_one({"_id": ticket}, {"$set": {"expires_at": "2020-01-01T00:00:00+00:00"}})
+    assert await finish(owner, ticket) == 400 and await db.cloud_connections.count_documents({}) == 0
+    ticket = (await redirect(code="good-code"))[0].split("connect_code=")[1]
+    assert await finish(owner, ticket) == 200 and await finish(owner, ticket) == 400
+    assert await db.cloud_connections.count_documents({}) == 1 and await db.oauth_states.count_documents({}) == 0
+    r = await client.post("/api/oauth/start", headers=auth(owner), json={"provider": "google_drive", "return_to": "https://evil.test/", "nonce": NONCE})
     assert r.status_code == 400
