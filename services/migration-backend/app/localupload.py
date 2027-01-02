@@ -166,3 +166,17 @@ async def finish(job_id: str, file_id: str, user: dict = Depends(can_operate)):
     if result.get("state") == "verified":
         await db.files.update_one({"_id": file_id}, {"$set": {"verified_by": "provider_hash" if remote.sha256 else "relay_hash"}})
     return result
+
+
+@router.post("/jobs/{job_id}/local/give-up")
+async def give_up(job_id: str, user: dict = Depends(can_operate)):
+    """Ends an upload whose last files cannot be found any more. They are reported as failed, by name; what arrived stays."""
+    db = J.get_db()
+    job = await _job(user, job_id)
+    J._need(job, "transferring")
+    r = await db.files.update_many({"job_id": job_id, "decision": "transfer", "state": "pending"},
+                                   {"$set": {"state": "failed", "fail_reason": "not picked again, so it was never uploaded"}})
+    for key in [k for k in _sessions if k[0] == job_id]:
+        await _drop(key)
+    await audit.record(db, job["org_id"], user["_id"], "local_upload_given_up", job_id, {"files": r.modified_count})
+    return {"files": r.modified_count}

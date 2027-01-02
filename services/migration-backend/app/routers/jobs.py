@@ -28,6 +28,7 @@ class JobIn(BaseModel):
     target_type: Literal["device", "cloud"]
     target_device_id: str | None = None
     cloud_provider: Literal[CLOUDS] | None = None
+    target_connection_id: str | None = Field(None, max_length=64)     # kept so that the plan can be opened again later
     transport: Literal["usb", "wifi_direct", "lan", "cloud"]
     chunk_size: int = Field(settings.default_chunk_size, ge=settings.min_chunk_size, le=settings.max_chunk_size)
 
@@ -145,6 +146,9 @@ async def create_job(body: JobIn, user: dict = Depends(can_operate)):
             raise HTTPException(409, "Pair the two devices before creating a job")
     elif not body.cloud_provider:
         raise HTTPException(400, "cloud_provider is required for a cloud target")
+    if body.target_connection_id and not await db.cloud_connections.find_one(
+            {"_id": body.target_connection_id, "org_id": user["org_id"], "provider": body.cloud_provider}):
+        raise HTTPException(404, "Connection not found")
 
     job = {"_id": new_id(), "org_id": user["org_id"], "created_by": user["_id"], "status": "created",
            "created_at": now().isoformat(), "totals": {}, "preflight": [], **body.model_dump()}
@@ -414,14 +418,16 @@ async def fail_file(job_id: str, file_id: str, body: FailIn, user: dict = Depend
 
 
 @router.get("/jobs/{job_id}/resume")
-async def resume_state(job_id: str, limit: int = Query(100, ge=1, le=500), user: dict = Depends(current_user)):
-    """After a disconnect: the unfinished files and exactly which chunks each still needs."""
+async def resume_state(job_id: str, skip: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500), user: dict = Depends(current_user)):
+    """After a disconnect: the unfinished files and exactly which chunks each still needs.
+    Before the plan is approved, files that wait for an admin's approval are listed too: approving sends them."""
     db = get_db()
     job = await get_job(db, user, job_id)
-    query = {"job_id": job["_id"], "decision": "transfer", "state": "pending"}
+    query = {"job_id": job["_id"], "state": "pending",
+             "decision": {"$in": ["transfer", "pending_approval"]} if job["status"] == "planned" else "transfer"}
     remaining = await db.files.count_documents(query)
     files = []
-    async for f in db.files.find(query).sort("path", 1).limit(limit):
+    async for f in db.files.find(query).sort("path", 1).skip(skip).limit(limit):
         files.append({"file_id": f["_id"], "path": f["path"], "size": f["size"], "sha256": f["sha256"],
                       "encrypt_required": f.get("encrypt_required", False), "chunk_count": f["chunk_count"],
                       "missing": sorted(set(range(f["chunk_count"])) - set(f["acked"]))})

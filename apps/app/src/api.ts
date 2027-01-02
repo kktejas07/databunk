@@ -158,8 +158,14 @@ export type Report = {
 
 const post = <T,>(path: string, body?: object) => api<T>(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined });
 
+/** What the server keeps of a move, enough to open its plan again. */
+export type Job = {
+  id: string; status: string; source_type: string; source_connection_id?: string | null; target_connection_id?: string | null; export_google_native?: boolean;
+  totals: Plan['summary']; preflight: Plan['preflight']; left_out?: LeftOut[]; renamed_to_avoid_clash?: number;
+};
+export const readJob = (id: string) => api<Job>(`/jobs/${id}`);
 export const createMoveJob = (from: Connection, to: Connection) =>
-  post<{ id: string }>('/jobs', { source_type: 'cloud', source_cloud_provider: from.provider, target_type: 'cloud', cloud_provider: to.provider, transport: 'cloud' });
+  post<{ id: string }>('/jobs', { source_type: 'cloud', source_cloud_provider: from.provider, target_type: 'cloud', cloud_provider: to.provider, target_connection_id: to._id, transport: 'cloud' });
 // Google Drive and OneDrive report a checksum for nearly every file. The others report none, so planning reads every file once.
 export const needsHashing = (p: Connection['provider']) => p !== 'google_drive' && p !== 'onedrive';
 export const scanJob = (id: string, from: Connection, exportGoogle = false) =>
@@ -203,14 +209,24 @@ export const cancelBackground = (id: string) => api<{ cancelling: boolean }>(`/j
 
 // ---- Upload from this device ----
 export type ManifestFile = { path: string; size: number; sha256: string; mime: string | null; modified_at: string | null };
-export type ResumeFile = { file_id: string; path: string; size: number; chunk_count: number };
+export type ResumeFile = { file_id: string; path: string; size: number; sha256: string; chunk_count: number };
 export const CHUNK_SIZE = 8 * 1024 * 1024;
 export const createLocalJob = (to: Connection) =>
-  post<{ id: string }>('/jobs', { source_type: 'local', target_type: 'cloud', cloud_provider: to.provider, transport: 'cloud', chunk_size: CHUNK_SIZE });
+  post<{ id: string }>('/jobs', { source_type: 'local', target_type: 'cloud', cloud_provider: to.provider, target_connection_id: to._id, transport: 'cloud', chunk_size: CHUNK_SIZE });
 export const sendManifest = (id: string, files: ManifestFile[], final: boolean) => post<{ files: number }>(`/jobs/${id}/manifest`, { files, final });
 export const beginLocalUpload = (id: string, to: Connection) =>
   post<{ ok: boolean }>(`/jobs/${id}/local/begin`, { target_connection_id: to._id, confirm_server_relay: true });
-export const filesToSend = (id: string) => api<{ remaining_files: number; files: ResumeFile[] }>(`/jobs/${id}/resume?limit=500`);
+/** Every file of the plan that has not arrived yet. */
+export async function filesToSend(id: string): Promise<ResumeFile[]> {
+  const all: ResumeFile[] = [];
+  for (;;) {
+    const r = await api<{ remaining_files: number; files: ResumeFile[] }>(`/jobs/${id}/resume?skip=${all.length}&limit=500`);
+    all.push(...r.files);
+    if (r.files.length === 0 || all.length >= r.remaining_files) return all;
+  }
+}
+/** Ends an upload without the files that have not arrived. They are named in the report. */
+export const giveUpUpload = (id: string) => post<{ files: number }>(`/jobs/${id}/local/give-up`);
 export const sendChunk = (id: string, fileId: string, index: number, data: Uint8Array) =>
   api<{ stored: number }>(`/jobs/${id}/local/files/${fileId}/chunks/${index}`, { method: 'PUT', body: data as unknown as BodyInit, headers: { 'Content-Type': 'application/octet-stream' } });
 export const finishLocalFile = (id: string, fileId: string) => post<{ state: 'verified' | 'retry' | 'failed' }>(`/jobs/${id}/local/files/${fileId}/finish`);
@@ -219,6 +235,7 @@ export const finishLocalFile = (id: string, fileId: string) => post<{ state: 've
 export type MoveRow = {
   id: string; created_at: string | null; status: string; from: string; to: string | null; from_device: boolean;
   files: { pending: number; verified: number; failed: number }; bytes: { pending: number; verified: number; failed: number }; percent: number;
+  needs_approval: number;
   copy: BgRun | null;
 };
 export const listMoves = () => api<MoveRow[]>('/moves');

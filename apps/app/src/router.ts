@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackHandler, Platform } from 'react-native';
 
-/** The screens. `check` and `move` belong to one connected account. */
-export type Route = { name: 'accounts' | 'upload' | 'moves' | 'devices' | 'team' | 'account' | 'password' } | { name: 'check' | 'move'; id: string };
+/** The screens. `check` and `move` belong to one connected account, `plan` to one move. `upload` with an id continues that upload. */
+export type Route = { name: 'accounts' | 'upload' | 'moves' | 'devices' | 'team' | 'account' | 'password' } | { name: 'check' | 'move' | 'plan' | 'upload'; id: string };
 export const HOME: Route = { name: 'accounts' };
 const PLAIN = ['accounts', 'upload', 'moves', 'devices', 'team', 'account', 'password'];
 const web = Platform.OS === 'web';
@@ -11,8 +11,8 @@ export const pathOf = (r: Route) => `#/${r.name}${'id' in r ? `/${encodeURICompo
 
 function read(): Route {
   const [name, id] = (/^#\/(.+)$/.exec(window.location.hash)?.[1] ?? '').split('/');
-  if (PLAIN.includes(name)) return { name } as Route;
-  if ((name !== 'check' && name !== 'move') || !id) return HOME;
+  if (PLAIN.includes(name) && !(name === 'upload' && id)) return { name } as Route;
+  if ((name !== 'check' && name !== 'move' && name !== 'plan' && name !== 'upload') || !id) return HOME;
   try { return { name, id: decodeURIComponent(id) }; } catch { return HOME; }
 }
 

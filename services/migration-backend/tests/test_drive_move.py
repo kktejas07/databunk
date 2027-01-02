@@ -154,6 +154,8 @@ async def test_docs_can_be_converted_next_to_real_word_files(client, google):
     src.exports[src.add("Plan", mime="application/vnd.google-apps.document")] = b"DOCX-from-google"
     src.add("Letter.docx", data=b"a real word file")
     _, copy, _ = await plan(client, export=True)
+    job = await client.database.jobs.find_one({})
+    assert job["export_google_native"] is True and job["source_connection_id"]      # a plan opened later starts with the same choice
     assert (await copy())["failed"] == 0
     assert dst.tree() == [("Letter.docx", b"a real word file"), ("Plan.docx", b"DOCX-from-google")]
 
