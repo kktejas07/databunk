@@ -40,13 +40,13 @@ def _lock(job_id: str) -> asyncio.Lock:
     return lock
 
 
-async def _hold(job: dict, window: str) -> None:
+async def _hold(job: dict, user: dict, window: str) -> None:
     """Takes or renews the lease. Refused while another window holds it. Call it with the job's lock held."""
     db = J.get_db()
     held = await db.upload_leases.find_one({"_id": job["_id"]})
-    if held and held["window"] != window and held["until"] > time.time():
+    if held and (held["window"], held["user_id"]) != (window, user["_id"]) and held["until"] > time.time():
         raise HTTPException(423, "This upload is running in another window or on another device. Stop it there, or wait two minutes after it was closed.")
-    await db.upload_leases.replace_one({"_id": job["_id"]}, {"_id": job["_id"], "org_id": job["org_id"], "window": window, "until": time.time() + LEASE_SECONDS,
+    await db.upload_leases.replace_one({"_id": job["_id"]}, {"_id": job["_id"], "org_id": job["org_id"], "user_id": user["_id"], "window": window, "until": time.time() + LEASE_SECONDS,
                                                              "expires": now() + timedelta(seconds=LEASE_SECONDS)}, upsert=True)
 
 
@@ -101,7 +101,7 @@ async def begin(job_id: str, body: BeginIn, user: dict = Depends(can_operate)):
     J._need(job, "transferring")
     await _token(user, job["cloud_provider"], None, body.target_connection_id, write=True)   # same checks as a copy: provider, access, finished setup
     async with _lock(job_id):
-        await _hold(job, body.window)
+        await _hold(job, user, body.window)
     await db.jobs.update_one({"_id": job_id}, {"$set": {"local_connection_id": body.target_connection_id}})
     await audit.record(db, job["org_id"], user["_id"], "local_upload_started", job_id,
                        {"target": job["cloud_provider"], "content_passes_through_server": True})
@@ -131,11 +131,16 @@ async def put_chunk(job_id: str, file_id: str, index: int, request: Request, win
     declared = request.headers.get("content-length")
     if (declared and declared.isdigit() and int(declared) > min(settings.max_chunk_bytes, expected)) or expected > settings.max_chunk_bytes:
         raise HTTPException(413, "Chunk is larger than allowed")      # refused before the body is read into memory
-    data = await request.body()
-    if len(data) != min(chunk, size - index * chunk):
+    data = bytearray()
+    async for piece in request.stream():             # the length header may be missing, so stop reading once it is too much
+        data += piece
+        if len(data) > expected:
+            raise HTTPException(413, "Chunk is larger than allowed")
+    data = bytes(data)
+    if len(data) != expected:
         raise HTTPException(400, "Chunk has the wrong length")
     async with _lock(job_id):
-        await _hold(job, window)
+        await _hold(job, user, window)
         job = await _job(user, job_id)               # both may have changed while the chunk was on its way
         J._need(job, "transferring")
         f = await J._get_file(db, job, file_id)
@@ -199,9 +204,9 @@ async def finish(job_id: str, file_id: str, window: str = Window, user: dict = D
     async with _lock(job_id):
         job = await _job(user, job_id)
         J._need(job, "transferring")
-        await _hold(job, window)
+        await _hold(job, user, window)
         result = await _finish(user, job, file_id)
-        await _hold(job, window)                     # closing a large file can take longer than the lease
+        await _hold(job, user, window)                     # closing a large file can take longer than the lease
         return result
 
 
@@ -251,7 +256,7 @@ async def give_up(job_id: str, window: str = Window, user: dict = Depends(can_op
     async with _lock(job_id):
         job = await _job(user, job_id)
         J._need(job, "transferring")
-        await _hold(job, window)
+        await _hold(job, user, window)
         r = await db.files.update_many({"job_id": job_id, "decision": "transfer", "state": "pending"},
                                        {"$set": {"state": "failed", "fail_reason": "not picked again, so it was never uploaded"}})
         for key in [k for k in _sessions if k[0] == job_id]:
@@ -265,5 +270,5 @@ async def release(job_id: str, window: str = Window, user: dict = Depends(can_op
     """The window paused, finished or is being closed, so another one may go on at once."""
     await _job(user, job_id)
     async with _lock(job_id):
-        r = await J.get_db().upload_leases.delete_one({"_id": job_id, "window": window})
+        r = await J.get_db().upload_leases.delete_one({"_id": job_id, "window": window, "user_id": user["_id"]})
     return {"released": r.deleted_count == 1}
