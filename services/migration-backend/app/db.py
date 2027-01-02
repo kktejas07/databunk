@@ -31,6 +31,7 @@ async def ensure_indexes(db):
     await db.pair_failures.create_index("created", expireAfterSeconds=86400)
     await db.oauth_states.create_index("created", expireAfterSeconds=3600)
     await db.login_codes.create_index("created", expireAfterSeconds=3600)
+    await db.upload_leases.create_index("expires", expireAfterSeconds=0)
     await db.users.create_index("email", unique=True)
     await db.invites.create_index("email", unique=True)
     await db.devices.create_index("org_id")

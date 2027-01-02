@@ -73,9 +73,12 @@ async def cloud_scan(job_id: str, body: ScanIn, user: dict = Depends(can_operate
     if body.export_google_native and hasattr(src, "export_native"):
         src.export_native = True
     try:
-        return await cloudcopy.scan(job_id, user, src, body.hash_missing, job["chunk_size"])
+        result = await cloudcopy.scan(job_id, user, src, body.hash_missing, job["chunk_size"])
     finally:
         await _close(src)
+    # Kept so that the plan can be opened again later, on any device, and started with the same account and choice.
+    await get_db().jobs.update_one({"_id": job_id}, {"$set": {"source_connection_id": body.source_connection_id, "export_google_native": body.export_google_native}})
+    return result
 
 
 @router.post("/jobs/{job_id}/cloud/relay")
@@ -146,7 +149,7 @@ async def organize_job(job_id: str, body: OrganizeIn, user: dict = Depends(can_o
     _need(job, "planned")
     if job.get("source_type") not in ("cloud", "local") or job.get("target_type") != "cloud":
         raise HTTPException(409, "Layouts apply to jobs that copy into a cloud or server only")
-    docs = [f async for f in db.files.find({"job_id": job_id, "decision": "transfer"}, {"path": 1, "size": 1, "modified_at": 1})]
+    docs = [f async for f in db.files.find({"job_id": job_id, "decision": {"$in": ["transfer", "pending_approval"]}}, {"path": 1, "size": 1, "modified_at": 1})]
     mapping = organize.plan_paths(docs, body.layout)
     sizes = {f["path"]: f["size"] for f in docs}
     renamed = [{"from": src, "to": dst} for src, dst in mapping.items()
@@ -159,7 +162,7 @@ async def organize_job(job_id: str, body: OrganizeIn, user: dict = Depends(can_o
     if docs:
         await db.files.bulk_write([UpdateOne({"_id": f["_id"]}, {"$set": {"target_path": mapping[f["path"]]}}) for f in docs],
                                   ordered=False)
-    await db.jobs.update_one({"_id": job_id}, {"$set": {"layout": body.layout}})
+    await db.jobs.update_one({"_id": job_id}, {"$set": {"layout": body.layout, "renamed_to_avoid_clash": len(renamed)}})
     await audit.record(db, user["org_id"], user["_id"], "layout_chosen", job_id,
                        {"layout": body.layout, "files": len(docs), "renamed_to_avoid_clash": len(renamed)})
     return {**result, "saved": True}
@@ -240,9 +243,12 @@ async def background_continue(job_id: str, user: dict = Depends(can_operate)):
 @router.get("/moves")
 async def moves(user: dict = Depends(current_user)):
     """Every copy this workspace has started, newest first, with how far each has got."""
+    from ..localupload import uploading              # that module imports this one
     db = get_db()
     out = []
-    async for job in db.jobs.find({"org_id": user["org_id"], "target_type": "cloud"}).sort("created_at", -1).limit(50):
+    jobs = [j async for j in db.jobs.find({"org_id": user["org_id"], "target_type": "cloud"}).sort("created_at", -1).limit(50)]
+    live = await uploading(db, [j["_id"] for j in jobs if j["status"] == "transferring"])
+    for job in jobs:
         buckets = {"pending": [0, 0], "verified": [0, 0], "failed": [0, 0]}
         async for f in db.files.find({"job_id": job["_id"], "decision": "transfer"}, {"size": 1, "state": 1}):
             buckets[f["state"]][0] += 1
@@ -254,5 +260,7 @@ async def moves(user: dict = Depends(current_user)):
                     "to": job.get("cloud_provider"), "from_device": job.get("source_type") == "local",
                     "files": {k: v[0] for k, v in buckets.items()}, "bytes": {k: v[1] for k, v in buckets.items()},
                     "percent": round(100 * buckets["verified"][1] / total, 1) if total else 0.0,
+                    "needs_approval": await db.files.count_documents({"job_id": job["_id"], "decision": "pending_approval"}),
+                    "uploading": job["_id"] in live,
                     "copy": _run_public(run) if run else None})
     return out

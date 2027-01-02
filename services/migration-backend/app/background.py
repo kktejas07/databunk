@@ -20,6 +20,7 @@ BATCH = 100
 POLL_SECONDS = 5
 MAX_PAUSE_SECONDS = 3600
 _tasks: dict[str, asyncio.Task] = {}
+_starting: set[str] = set()                          # between the check and the task, so that two people pressing at once start one copy
 ACTIVE = ("running", "paused_quota", "cancelling")
 
 
@@ -46,8 +47,16 @@ async def join(job_id: str) -> None:                # for tests
 
 async def start(job: dict, user: dict, src_conn: dict, dst_conn: dict, export_native: bool) -> dict:
     db = get_db()
-    if is_active(job["_id"]):
+    if is_active(job["_id"]) or job["_id"] in _starting:
         raise HTTPException(409, "A background copy is already running for this job")
+    _starting.add(job["_id"])
+    try:
+        return await _start(db, job, user, src_conn, dst_conn, export_native)
+    finally:
+        _starting.discard(job["_id"])
+
+
+async def _start(db, job: dict, user: dict, src_conn: dict, dst_conn: dict, export_native: bool) -> dict:
     run = {"_id": job["_id"], "org_id": job["org_id"], "user_id": user["_id"], "status": "running", "source_connection_id": src_conn["_id"],
            "target_connection_id": dst_conn["_id"], "export_google_native": export_native, "started_at": now().isoformat(),
            "updated_at": now().isoformat(), "verified": 0, "failed": 0, "remaining": None, "resume_at": None, "error": None}

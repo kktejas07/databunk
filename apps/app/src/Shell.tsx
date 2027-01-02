@@ -26,7 +26,7 @@ export function allowed(me: Me): Item['name'][] {
 }
 
 /** The menu item a screen belongs to. */
-export const menuOf = (r: Route): Item['name'] => (r.name === 'check' || r.name === 'move' ? 'accounts' : r.name === 'password' ? 'account' : r.name);
+export const menuOf = (r: Route): Item['name'] => (r.name === 'check' || r.name === 'move' ? 'accounts' : r.name === 'plan' ? 'moves' : r.name === 'password' ? 'account' : r.name);
 
 /** The logo and menu around every signed-in screen: on the left on a computer, along the bottom on a phone. */
 export function Shell({ me, route, go, uploading, children }: { me: Me; route: Route; go: (r: Route) => void; uploading: string | null; children: ReactNode }) {

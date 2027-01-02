@@ -7,6 +7,7 @@ from test_cloud import FakeCloud
 from app import cloudauth, cloudcopy, localupload
 
 CHUNK = 1024 * 1024
+WINDOW = "window-one-123456"
 FILES = {"docs/a.txt": b"hello" * 100, "photos/big.bin": bytes(range(256)) * 4096 * 2 + b"tail"}
 
 
@@ -37,14 +38,18 @@ async def prepare(client, dst, files=FILES, email="o@a.test"):
     for step, body in (("analyze", None), ("approve", {}), ("start", None)):
         r = await client.post(f"/api/jobs/{job}/{step}", headers=auth(owner), **({"json": body} if body is not None else {}))
         assert r.status_code == 200, r.text
-    r = await client.post(f"/api/jobs/{job}/local/begin", headers=auth(owner), json={"target_connection_id": cid, "confirm_server_relay": True})
+    r = await client.post(f"/api/jobs/{job}/local/begin", headers=auth(owner), json={"target_connection_id": cid, "confirm_server_relay": True, "window": WINDOW})
     assert r.status_code == 200, r.text
     ids = {f["path"]: f["_id"] async for f in client.database.files.find({"job_id": job})}
     return owner, job, ids, cid
 
 
-def put(client, owner, job, fid, i, data):
-    return client.put(f"/api/jobs/{job}/local/files/{fid}/chunks/{i}", headers={**auth(owner), "Content-Type": "application/octet-stream"}, content=data)
+def mine(token, window=WINDOW):
+    return {**auth(token), "X-Upload-Window": window}
+
+
+def put(client, owner, job, fid, i, data, window=WINDOW):
+    return client.put(f"/api/jobs/{job}/local/files/{fid}/chunks/{i}", headers={**auth(owner), "Content-Type": "application/octet-stream", "X-Upload-Window": window}, content=data)
 
 
 async def send(client, owner, job, fid, data):
@@ -53,7 +58,7 @@ async def send(client, owner, job, fid, data):
             break
         r = await put(client, owner, job, fid, i, data[i * CHUNK:(i + 1) * CHUNK])
         assert r.status_code == 200, r.text
-    r = await client.post(f"/api/jobs/{job}/local/files/{fid}/finish", headers=auth(owner))
+    r = await client.post(f"/api/jobs/{job}/local/files/{fid}/finish", headers=mine(owner))
     assert r.status_code == 200, r.text
     return r.json()
 
@@ -73,11 +78,11 @@ async def test_files_from_the_device_arrive_verified(client):
 
 async def test_needs_confirmation_and_a_local_job(client):
     owner, job, ids, cid = await prepare(client, FakeCloud("onedrive"))
-    r = await client.post(f"/api/jobs/{job}/local/begin", headers=auth(owner), json={"target_connection_id": cid})
+    r = await client.post(f"/api/jobs/{job}/local/begin", headers=auth(owner), json={"target_connection_id": cid, "window": WINDOW})
     assert r.status_code == 400
     other = (await client.post("/api/jobs", headers=auth(owner), json={"source_type": "cloud", "source_cloud_provider": "dropbox",
              "target_type": "cloud", "cloud_provider": "onedrive", "transport": "cloud"})).json()["id"]
-    assert (await client.post(f"/api/jobs/{other}/local/begin", headers=auth(owner), json={"target_connection_id": cid, "confirm_server_relay": True})).status_code == 409
+    assert (await client.post(f"/api/jobs/{other}/local/begin", headers=auth(owner), json={"target_connection_id": cid, "confirm_server_relay": True, "window": WINDOW})).status_code == 409
     bad = await client.post("/api/jobs", headers=auth(owner), json={"source_type": "local", "target_type": "device", "target_device_id": "x", "transport": "usb"})
     assert bad.status_code == 400
 
@@ -111,7 +116,7 @@ async def test_chunk_rules_repeat_gap_and_length(client):
     r = await put(client, owner, job, fid, 1, data[CHUNK:])                                  # a repeat is harmless
     assert r.status_code == 200 and r.json().get("repeat") is True
     assert (await put(client, owner, job, fid, 9, b"")).status_code == 400
-    assert (await client.post(f"/api/jobs/{job}/local/files/{fid}/finish", headers=auth(owner))).json()["state"] == "verified"
+    assert (await client.post(f"/api/jobs/{job}/local/files/{fid}/finish", headers=mine(owner))).json()["state"] == "verified"
     assert dst.files["b.bin"] == data
 
 
@@ -120,7 +125,7 @@ async def test_finish_before_all_chunks_and_after_a_server_restart(client):
     owner, job, ids, _ = await prepare(client, FakeCloud("onedrive"), {"b.bin": data})
     fid = ids["b.bin"]
     await put(client, owner, job, fid, 0, data[:CHUNK])
-    assert (await client.post(f"/api/jobs/{job}/local/files/{fid}/finish", headers=auth(owner))).status_code == 409
+    assert (await client.post(f"/api/jobs/{job}/local/files/{fid}/finish", headers=mine(owner))).status_code == 409
     localupload._sessions.clear()                                                            # the server restarted
     assert (await put(client, owner, job, fid, 1, data[CHUNK:])).status_code == 409
     assert (await send(client, owner, job, fid, data))["state"] == "verified"                # starting over works
