@@ -21,6 +21,7 @@ function stateOf(m: MoveRow, sending: string | null): { text: string; short: str
   if (c === 'interrupted') return { text: 'Interrupted by a server restart', short: 'Stopped', tone: 'warn', live: false, stopped: true };
   if (c === 'failed') return { text: 'Stopped with an error', short: 'Stopped', tone: 'bad', live: false, stopped: true };
   if (m.id === sending) return { text: 'Uploading from this device', short: 'Uploading', tone: 'info', live: true, stopped: false };
+  if (m.uploading) return { text: 'Uploading in another window or on another device', short: 'Uploading', tone: 'info', live: true, stopped: false };
   if (m.status === 'transferring') return { text: m.from_device ? 'Upload not finished. Its checked files are kept' : 'Waiting to copy', short: 'Waiting', tone: 'info', live: false, stopped: false };
   if (m.status === 'planned' || m.status === 'approved') return { text: m.status === 'planned' ? 'Waiting for approval. Nothing was moved' : 'Approved. Nothing was moved yet', short: 'Plan ready', tone: 'info', live: false, stopped: false };
   return { text: 'The plan was never finished. Nothing was moved', short: 'Not started', tone: 'info', live: false, stopped: false };
@@ -77,7 +78,7 @@ export function MovesScreen({ readOnly, sending, held, go }: { readOnly?: boolea
             {!readOnly && s.live && m.copy && m.copy.status !== 'cancelling' && m.id !== sending && <Button kind="secondary" label="Stop copying" onPress={() => act(m.id, () => cancelBackground(m.id))} busy={busy === m.id} />}
             {!readOnly && s.stopped && <Button label="Continue" onPress={() => act(m.id, () => continueBackground(m.id))} busy={busy === m.id} />}
             {!!m.needs_approval && m.status === 'planned' && <Body muted style={{ fontSize: 13 }}>{m.needs_approval === 1 ? '1 file looks sensitive' : `${count(m.needs_approval)} files look sensitive`}, so an owner or admin has to approve this plan.</Body>}
-            {!readOnly && waits(m) && m.id !== sending && (m.from_device
+            {!readOnly && waits(m) && m.id !== sending && (!m.uploading || m.id === held) && (m.from_device
               ? held === m.id ? <Button label="Go to this upload" onPress={() => go({ name: 'upload' })} />
                 : held ? <Body muted style={{ fontSize: 13 }}>Finish the upload that is open on this device first. Then you can go on with this one.</Body>
                   : <Button label={m.status === 'transferring' ? 'Continue the upload' : 'Review the plan'} onPress={() => go({ name: 'upload', id: m.id })} />

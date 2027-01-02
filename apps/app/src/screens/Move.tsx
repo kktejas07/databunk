@@ -47,7 +47,7 @@ export function PlanScreen({ id, admin, go }: { id: string; admin: boolean; go: 
       if (job.source_type !== 'cloud' || !['planned', 'approved', 'transferring'].includes(job.status) || run.status !== 'none') return setError('This move has no plan waiting. Look under Moves to see how it went.');
       const source = all.find((c) => c._id === job.source_connection_id);
       const target = all.find((c) => c._id === job.target_connection_id);
-      if (!source || !target) return setError('An account this plan was made for is not connected any more. Plan the move again.');
+      if (!source || !target) return setError(job.source_connection_id && job.target_connection_id ? 'An account this plan was made for is not connected any more. Plan the move again.' : 'This move was planned before Databunk kept plans, so it cannot go on. Plan it again.');
       setSaved({ job, source, target });
     }).catch((e) => setError(msg(e)));
   }, [id]);

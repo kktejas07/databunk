@@ -88,9 +88,9 @@ async def test_auditors_read_moves_and_reports_and_change_nothing(client, google
     body = {"source_connection_id": ids["read"], "target_connection_id": ids["full"], "confirm_server_relay": True}
     for path, b in (("/cloud/health-check", {"provider": "google_drive", "connection_id": ids["read"]}), (f"/jobs/{job}/cloud/scan", {}),
                     (f"/jobs/{job}/organize", {}), (f"/jobs/{job}/cloud/relay", body), (f"/jobs/{job}/cloud/relay/background", body),
-                    (f"/jobs/{job}/cloud/relay/background/continue", None), (f"/jobs/{job}/local/begin", {"target_connection_id": "x"}),
-                    (f"/jobs/{job}/local/give-up", None)):
-        assert (await client.post(f"/api{path}", headers=auth(who), json=b)).status_code == 403, path
+                    (f"/jobs/{job}/cloud/relay/background/continue", None), (f"/jobs/{job}/local/begin", {"target_connection_id": "x", "window": "w" * 16}),
+                    (f"/jobs/{job}/local/give-up", None), (f"/jobs/{job}/local/release", None)):
+        assert (await client.post(f"/api{path}", headers={**auth(who), "X-Upload-Window": "w" * 16}, json=b)).status_code == 403, path
     assert (await client.delete(f"/api/jobs/{job}/cloud/relay/background", headers=auth(who))).status_code == 403
     assert (await client.get("/api/connections", headers=auth(who))).status_code == 403
 

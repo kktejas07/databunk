@@ -243,9 +243,12 @@ async def background_continue(job_id: str, user: dict = Depends(can_operate)):
 @router.get("/moves")
 async def moves(user: dict = Depends(current_user)):
     """Every copy this workspace has started, newest first, with how far each has got."""
+    from ..localupload import uploading              # that module imports this one
     db = get_db()
     out = []
-    async for job in db.jobs.find({"org_id": user["org_id"], "target_type": "cloud"}).sort("created_at", -1).limit(50):
+    jobs = [j async for j in db.jobs.find({"org_id": user["org_id"], "target_type": "cloud"}).sort("created_at", -1).limit(50)]
+    live = await uploading(db, [j["_id"] for j in jobs if j["status"] == "transferring"])
+    for job in jobs:
         buckets = {"pending": [0, 0], "verified": [0, 0], "failed": [0, 0]}
         async for f in db.files.find({"job_id": job["_id"], "decision": "transfer"}, {"size": 1, "state": 1}):
             buckets[f["state"]][0] += 1
@@ -258,5 +261,6 @@ async def moves(user: dict = Depends(current_user)):
                     "files": {k: v[0] for k, v in buckets.items()}, "bytes": {k: v[1] for k, v in buckets.items()},
                     "percent": round(100 * buckets["verified"][1] / total, 1) if total else 0.0,
                     "needs_approval": await db.files.count_documents({"job_id": job["_id"], "decision": "pending_approval"}),
+                    "uploading": job["_id"] in live,
                     "copy": _run_public(run) if run else None})
     return out

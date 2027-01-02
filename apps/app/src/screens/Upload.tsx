@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import { Platform, View } from 'react-native';
 import {
   ApiError, CHUNK_SIZE, Connection, Job, Layout, ManifestFile, Plan, Progress, Report, analyzeJob, approveJob, beginLocalUpload, createLocalJob, filesToSend,
-  finishLocalFile, giveUpUpload, jobProgress, listConnections, finishJob, readJob, readReport, ResumeFile, saveLayout, sendChunk, sendManifest, startJob,
+  finishLocalFile, giveUpUpload, jobProgress, listConnections, finishJob, readJob, readReport, releaseUpload, ResumeFile, saveLayout, sendChunk, sendManifest, startJob,
 } from '../api';
 import { bytes, count, providerName } from '../format';
+import { getRandomBytes } from 'expo-crypto';
 import { LocalFile, hashFile, pickFiles } from '../localFiles';
 import { LeftBehindCard } from '../LeftBehindCard';
 import { ApprovalNote } from '../ApprovalNote';
@@ -28,23 +29,28 @@ function Names({ files }: { files: ResumeFile[] }) {
 }
 
 /** Sends one file. A chunk is tried three times. If the server lost its place (a restart), the file starts again from the beginning. */
-async function sendFile(jobId: string, fileId: string, f: LocalFile, chunks: number, stopped: () => boolean, onBytes: (n: number) => void): Promise<'verified' | 'failed' | 'stopped'> {
+async function sendFile(jobId: string, fileId: string, f: LocalFile, chunks: number, w: string, stopped: () => boolean, onBytes: (n: number) => void): Promise<'verified' | 'failed' | 'stopped'> {
   for (let round = 0; round < 3; round++) {
     let restart = false;
     for (let i = 0; i < chunks && !restart; i++) {
       if (stopped()) return 'stopped';
       const data = await f.read(i * CHUNK_SIZE, Math.min(CHUNK_SIZE, f.size - i * CHUNK_SIZE));
       for (let attempt = 0; ; attempt++) {
-        try { await sendChunk(jobId, fileId, i, data); onBytes(data.length); break; }
+        try {
+          const r = await sendChunk(jobId, fileId, i, data, w);
+          onBytes(data.length);
+          if (r.state) return r.state;             // it had arrived in an earlier try
+          break;
+        }
         catch (e) {
           if (e instanceof ApiError && e.status === 409) { restart = true; break; }
-          if (attempt >= 3) throw e;
+          if (attempt >= 3 || (e instanceof ApiError && e.status === 423)) throw e;      // 423: another window sends this upload now
           await wait(e instanceof ApiError && e.status === 429 ? 30000 : 1000 * 2 ** attempt);
         }
       }
     }
     if (restart) continue;
-    const r = await finishLocalFile(jobId, fileId);
+    const r = await finishLocalFile(jobId, fileId, w);
     if (r.state !== 'retry') return r.state;
   }
   return 'failed';
@@ -71,6 +77,7 @@ export function UploadScreen({ resume, admin, onState, onSending, onFresh, go }:
   const [busy, setBusy] = useState(false);
   const [paused, setPaused] = useState(false);
   const stop = useRef(false);
+  const [me] = useState(() => Array.from(getRandomBytes(16), (b) => b.toString(16).padStart(2, '0')).join(''));      // this window's name for the server
   const bySha = useRef(new Map<string, LocalFile>());               // found by content, so a renamed or moved file is still found and a changed one is not sent
   const total = files.reduce((n, f) => n + f.size, 0);
 
@@ -78,10 +85,12 @@ export function UploadScreen({ resume, admin, onState, onSending, onFresh, go }:
     listConnections().then(async (all) => {
       if (resume) {
         const [j, left] = await Promise.all([readJob(resume), filesToSend(resume)]);
-        const to = all.find((c) => c._id === j.target_connection_id);
+        const toId = j.target_connection_id ?? j.local_connection_id;          // uploads from before plans kept their destination have only the second
+        const to = all.find((c) => c._id === toId);
         if (j.source_type !== 'local' || !['planned', 'approved', 'transferring'].includes(j.status)) throw new Error('This upload is already finished. Its report is under Moves.');
-        if (!to) throw new Error('The account these files were going to is not connected any more. Start a new upload.');
-        setTarget(to); setRest(left); setJob(j);
+        setRest(left); setJob(j);
+        if (!to) throw new Error(toId ? 'The account these files were going to is not connected any more. Start a new upload for what is missing.' : 'This upload was planned before Databunk kept plans, so it cannot go on. Start a new upload.');
+        setTarget(to);
         setPlan({ status: j.status, summary: j.totals, preflight: j.preflight });
         setProgress(await jobProgress(resume));
         return;
@@ -98,6 +107,12 @@ export function UploadScreen({ resume, admin, onState, onSending, onFresh, go }:
   const sending = stage === 'sending' && !paused ? jobId : null;
   useEffect(() => { onSending(sending); }, [sending, onSending]);
   useEffect(() => () => onSending(null), [onSending]);
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !sending) return;
+    const leave = () => { void releaseUpload(sending, me); };
+    window.addEventListener('pagehide', leave);
+    return () => window.removeEventListener('pagehide', leave);
+  }, [sending, me]);
   // Closing the tab would stop these, so the browser asks first.
   const atRisk = stage === 'preparing' || (stage === 'sending' && !paused);
   useEffect(() => {
@@ -162,11 +177,11 @@ export function UploadScreen({ resume, admin, onState, onSending, onFresh, go }:
       setPlan((p) => p && { ...p, status: 'transferring' });
       setJob((j) => j && { ...j, status: 'transferring' });
       setStage('sending');
-      await beginLocalUpload(jobId, target);
+      await beginLocalUpload(jobId, target, me);
       for (const rf of await filesToSend(jobId)) {
         const f = bySha.current.get(rf.sha256);
         if (!f) continue;
-        const r = await sendFile(jobId, rf.file_id, f, rf.chunk_count, () => stop.current, (n) => setSentBytes((b) => b + n));
+        const r = await sendFile(jobId, rf.file_id, f, rf.chunk_count, me, () => stop.current, (n) => setSentBytes((b) => b + n));
         setProgress(await jobProgress(jobId));
         if (r === 'stopped') { setPaused(true); return; }
       }
@@ -174,7 +189,7 @@ export function UploadScreen({ resume, admin, onState, onSending, onFresh, go }:
       if (left.length) { setRest(left); setMissing(left.filter((f) => !bySha.current.has(f.sha256))); setPaused(true); return; }
       await finish(jobId);
     } catch (e) { setError(msg(e)); setPaused(true); }
-    finally { setBusy(false); bySha.current.forEach((f) => f.close()); }
+    finally { void releaseUpload(jobId, me); setBusy(false); bySha.current.forEach((f) => f.close()); }
   }
 
   async function finish(id: string) {
@@ -186,7 +201,7 @@ export function UploadScreen({ resume, admin, onState, onSending, onFresh, go }:
   async function giveUp() {
     if (!jobId) return;
     setError(null); setBusy(true);
-    try { await giveUpUpload(jobId); await finish(jobId); } catch (e) { setError(msg(e)); } finally { setBusy(false); }
+    try { await giveUpUpload(jobId, me); await finish(jobId); } catch (e) { setError(msg(e)); } finally { void releaseUpload(jobId, me); setBusy(false); }
   }
 
   const transfer = plan?.summary.transfer ?? { files: 0, bytes: 0 };
@@ -241,7 +256,12 @@ export function UploadScreen({ resume, admin, onState, onSending, onFresh, go }:
       )}
 
       {stage === 'again' && !job && !error && <Loading />}
-      {stage === 'again' && !job && !!error && <Button label="Go to moves" onPress={() => go({ name: 'moves' })} />}
+      {stage === 'again' && !target && !!error && (
+        <>
+          <Button label="Go to moves" onPress={() => go({ name: 'moves' })} />
+          {started && <Confirm label="End this upload" question={`${files1(left.files)} will be listed as not uploaded. What has arrived stays.`} yes="End it" onYes={giveUp} busy={busy} />}
+        </>
+      )}
       {stage === 'again' && job && target && (
         <>
           <Headline over={`Still to go to ${providerName(target.provider)} ${target.account ?? ''}`} value={bytes(left.bytes)} under={files1(left.files)} />

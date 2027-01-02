@@ -4,11 +4,15 @@ The app reads files on the phone or computer, makes a SHA-256 for each one befor
 chunks. This server writes each chunk straight to the destination and checks the result against the SHA-256 the app declared.
 Like the cloud relay, the bytes pass through server memory, one chunk at a time. They are never written to disk or logged.
 """
+import asyncio
 import hashlib
+import time
 from dataclasses import dataclass, field
+from datetime import timedelta
+from weakref import WeakValueDictionary
 
-from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import BaseModel, Field
 
 from . import audit, cloudcopy
 from .cloudcopy import ProviderError, QuotaExceeded
@@ -16,11 +20,38 @@ from .routers import jobs as J
 from .routers import cloud
 from .routers.cloud import _close, _token
 from .config import settings
-from .security import can_operate
+from .security import can_operate, now
 
 router = APIRouter(tags=["local"])
 
 MAX_AGE_SECONDS = 6 * 3600
+LEASE_SECONDS = 120            # longer than one chunk takes on a slow line
+Window = Header(min_length=16, max_length=64, alias="X-Upload-Window")
+
+# One window at a time sends an upload. The lease says which window, and the lock makes its requests, and a second window's, wait for
+# the one being handled, so a file is never started again while it is being closed. Like the sessions below: one server process only.
+_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+def _lock(job_id: str) -> asyncio.Lock:
+    lock = _locks.get(job_id)
+    if lock is None:
+        lock = _locks[job_id] = asyncio.Lock()
+    return lock
+
+
+async def _hold(job: dict, window: str) -> None:
+    """Takes or renews the lease. Refused while another window holds it. Call it with the job's lock held."""
+    db = J.get_db()
+    held = await db.upload_leases.find_one({"_id": job["_id"]})
+    if held and held["window"] != window and held["until"] > time.time():
+        raise HTTPException(423, "This upload is running in another window or on another device. Stop it there, or wait two minutes after it was closed.")
+    await db.upload_leases.replace_one({"_id": job["_id"]}, {"_id": job["_id"], "org_id": job["org_id"], "window": window, "until": time.time() + LEASE_SECONDS,
+                                                             "expires": now() + timedelta(seconds=LEASE_SECONDS)}, upsert=True)
+
+
+async def uploading(db, job_ids: list[str]) -> set[str]:
+    return {h["_id"] async for h in db.upload_leases.find({"_id": {"$in": job_ids}, "until": {"$gt": time.time()}})}
 
 
 @dataclass
@@ -42,7 +73,6 @@ async def _drop(key: tuple[str, str]) -> None:
 
 
 async def _sweep() -> None:
-    import time
     for key, s in list(_sessions.items()):
         if time.monotonic() - s.started > MAX_AGE_SECONDS:
             await _drop(key)
@@ -51,6 +81,7 @@ async def _sweep() -> None:
 class BeginIn(BaseModel):
     target_connection_id: str
     confirm_server_relay: bool = False
+    window: str = Field(min_length=16, max_length=64)        # made up by the app: says which window is sending
 
 
 async def _job(user: dict, job_id: str) -> dict:
@@ -69,6 +100,8 @@ async def begin(job_id: str, body: BeginIn, user: dict = Depends(can_operate)):
     job = await _job(user, job_id)
     J._need(job, "transferring")
     await _token(user, job["cloud_provider"], None, body.target_connection_id, write=True)   # same checks as a copy: provider, access, finished setup
+    async with _lock(job_id):
+        await _hold(job, body.window)
     await db.jobs.update_one({"_id": job_id}, {"$set": {"local_connection_id": body.target_connection_id}})
     await audit.record(db, job["org_id"], user["_id"], "local_upload_started", job_id,
                        {"target": job["cloud_provider"], "content_passes_through_server": True})
@@ -83,9 +116,8 @@ async def _provider(user: dict, job: dict):
 
 
 @router.put("/jobs/{job_id}/local/files/{file_id}/chunks/{index}")
-async def put_chunk(job_id: str, file_id: str, index: int, request: Request, user: dict = Depends(can_operate)):
+async def put_chunk(job_id: str, file_id: str, index: int, request: Request, window: str = Window, user: dict = Depends(can_operate)):
     """Chunks go in order. Chunk 0 starts the file over. Sending the chunk that was just stored again is harmless."""
-    import time
     db = J.get_db()
     job = await _job(user, job_id)
     J._need(job, "transferring")
@@ -102,6 +134,29 @@ async def put_chunk(job_id: str, file_id: str, index: int, request: Request, use
     data = await request.body()
     if len(data) != min(chunk, size - index * chunk):
         raise HTTPException(400, "Chunk has the wrong length")
+    async with _lock(job_id):
+        await _hold(job, window)
+        job = await _job(user, job_id)               # both may have changed while the chunk was on its way
+        J._need(job, "transferring")
+        f = await J._get_file(db, job, file_id)
+        if f["state"] != "pending":
+            raise HTTPException(409, f"File is already {f['state']}")
+        return await _store(db, user, job, f, index, data)
+
+
+async def _already_there(prov, user: dict, job: dict, f: dict) -> bool:
+    """An upload that broke off after its last piece left the file behind. Drive would keep a second copy next to it."""
+    if not hasattr(prov, "has") or not await prov.has(f.get("target_path") or f["path"], f["size"], f["sha256"]):
+        return False
+    db = J.get_db()
+    await db.files.update_one({"_id": f["_id"]}, {"$set": {"acked": list(range(f["chunk_count"]))}})
+    await J.complete_file(job["_id"], f["_id"], J.CompleteIn(target_sha256=f["sha256"]), user)
+    await db.files.update_one({"_id": f["_id"]}, {"$set": {"verified_by": "already_there"}})
+    return True
+
+
+async def _store(db, user: dict, job: dict, f: dict, index: int, data: bytes) -> dict:
+    job_id, file_id, size, chunk = job["_id"], f["_id"], f["size"], job["chunk_size"]
     key = (job_id, file_id)
     if index == 0:
         await _sweep()
@@ -109,6 +164,9 @@ async def put_chunk(job_id: str, file_id: str, index: int, request: Request, use
         await db.files.update_one({"_id": file_id}, {"$set": {"acked": []}})
         prov = await _provider(user, job)
         try:
+            if await _already_there(prov, user, job, f):
+                await _close(prov)
+                return {"stored": index, "state": "verified"}
             _sessions[key] = _Session(prov, await prov.start_upload(f.get("target_path") or f["path"], size), started=time.monotonic())
         except QuotaExceeded as q:
             await _close(prov)
@@ -136,11 +194,19 @@ async def put_chunk(job_id: str, file_id: str, index: int, request: Request, use
 
 
 @router.post("/jobs/{job_id}/local/files/{file_id}/finish")
-async def finish(job_id: str, file_id: str, user: dict = Depends(can_operate)):
+async def finish(job_id: str, file_id: str, window: str = Window, user: dict = Depends(can_operate)):
     """Closes the upload and compares what the destination holds with the SHA-256 the app declared."""
-    db = J.get_db()
-    job = await _job(user, job_id)
-    J._need(job, "transferring")
+    async with _lock(job_id):
+        job = await _job(user, job_id)
+        J._need(job, "transferring")
+        await _hold(job, window)
+        result = await _finish(user, job, file_id)
+        await _hold(job, window)                     # closing a large file can take longer than the lease
+        return result
+
+
+async def _finish(user: dict, job: dict, file_id: str) -> dict:
+    db, job_id = J.get_db(), job["_id"]
     f = await J._get_file(db, job, file_id)
     if f["state"] != "pending":
         return {"state": f["state"]}
@@ -148,7 +214,17 @@ async def finish(job_id: str, file_id: str, user: dict = Depends(can_operate)):
     s = _sessions.get(key)
     if s is None and f["chunk_count"] == 0:       # an empty file has no chunks, so no session was started
         prov = await _provider(user, job)
-        s = _Session(prov, await prov.start_upload(f.get("target_path") or f["path"], 0))
+        try:
+            if await _already_there(prov, user, job, f):
+                await _close(prov)
+                return {"state": "verified"}
+            s = _Session(prov, await prov.start_upload(f.get("target_path") or f["path"], 0))
+        except QuotaExceeded as q:
+            await _close(prov)
+            raise HTTPException(429, "The destination's limits are reached. Try again later.", headers={"Retry-After": str(q.retry_after_seconds)})
+        except ProviderError:
+            await _close(prov)
+            raise HTTPException(502, "The destination did not accept the file. Try again.")
     if s is None or s.next_index != f["chunk_count"]:
         raise HTTPException(409, "Not every chunk has arrived. Start this file again from the first chunk.")
     try:
@@ -169,14 +245,25 @@ async def finish(job_id: str, file_id: str, user: dict = Depends(can_operate)):
 
 
 @router.post("/jobs/{job_id}/local/give-up")
-async def give_up(job_id: str, user: dict = Depends(can_operate)):
+async def give_up(job_id: str, window: str = Window, user: dict = Depends(can_operate)):
     """Ends an upload whose last files cannot be found any more. They are reported as failed, by name; what arrived stays."""
     db = J.get_db()
-    job = await _job(user, job_id)
-    J._need(job, "transferring")
-    r = await db.files.update_many({"job_id": job_id, "decision": "transfer", "state": "pending"},
-                                   {"$set": {"state": "failed", "fail_reason": "not picked again, so it was never uploaded"}})
-    for key in [k for k in _sessions if k[0] == job_id]:
-        await _drop(key)
-    await audit.record(db, job["org_id"], user["_id"], "local_upload_given_up", job_id, {"files": r.modified_count})
+    async with _lock(job_id):
+        job = await _job(user, job_id)
+        J._need(job, "transferring")
+        await _hold(job, window)
+        r = await db.files.update_many({"job_id": job_id, "decision": "transfer", "state": "pending"},
+                                       {"$set": {"state": "failed", "fail_reason": "not picked again, so it was never uploaded"}})
+        for key in [k for k in _sessions if k[0] == job_id]:
+            await _drop(key)
+        await audit.record(db, job["org_id"], user["_id"], "local_upload_given_up", job_id, {"files": r.modified_count})
     return {"files": r.modified_count}
+
+
+@router.post("/jobs/{job_id}/local/release")
+async def release(job_id: str, window: str = Window, user: dict = Depends(can_operate)):
+    """The window paused, finished or is being closed, so another one may go on at once."""
+    await _job(user, job_id)
+    async with _lock(job_id):
+        r = await J.get_db().upload_leases.delete_one({"_id": job_id, "window": window})
+    return {"released": r.deleted_count == 1}

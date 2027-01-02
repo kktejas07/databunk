@@ -160,7 +160,7 @@ const post = <T,>(path: string, body?: object) => api<T>(path, { method: 'POST',
 
 /** What the server keeps of a move, enough to open its plan again. */
 export type Job = {
-  id: string; status: string; source_type: string; source_connection_id?: string | null; target_connection_id?: string | null; export_google_native?: boolean;
+  id: string; status: string; source_type: string; source_connection_id?: string | null; target_connection_id?: string | null; local_connection_id?: string | null; export_google_native?: boolean;
   totals: Plan['summary']; preflight: Plan['preflight']; left_out?: LeftOut[]; renamed_to_avoid_clash?: number;
 };
 export const readJob = (id: string) => api<Job>(`/jobs/${id}`);
@@ -214,8 +214,12 @@ export const CHUNK_SIZE = 8 * 1024 * 1024;
 export const createLocalJob = (to: Connection) =>
   post<{ id: string }>('/jobs', { source_type: 'local', target_type: 'cloud', cloud_provider: to.provider, target_connection_id: to._id, transport: 'cloud', chunk_size: CHUNK_SIZE });
 export const sendManifest = (id: string, files: ManifestFile[], final: boolean) => post<{ files: number }>(`/jobs/${id}/manifest`, { files, final });
-export const beginLocalUpload = (id: string, to: Connection) =>
-  post<{ ok: boolean }>(`/jobs/${id}/local/begin`, { target_connection_id: to._id, confirm_server_relay: true });
+/** Only one window at a time sends an upload. `w` is a name this window made up for itself; the server refuses any other (423) until it lets go. */
+const asWindow = (w: string) => ({ 'X-Upload-Window': w });
+export const beginLocalUpload = (id: string, to: Connection, w: string) =>
+  post<{ ok: boolean }>(`/jobs/${id}/local/begin`, { target_connection_id: to._id, confirm_server_relay: true, window: w });
+/** Lets another window go on at once. `keepalive` lets it arrive while this page is closing. If it is lost, the server waits two minutes. */
+export const releaseUpload = (id: string, w: string) => api(`/jobs/${id}/local/release`, { method: 'POST', headers: asWindow(w), keepalive: true }).catch(() => {});
 /** Every file of the plan that has not arrived yet. */
 export async function filesToSend(id: string): Promise<ResumeFile[]> {
   const all: ResumeFile[] = [];
@@ -226,16 +230,17 @@ export async function filesToSend(id: string): Promise<ResumeFile[]> {
   }
 }
 /** Ends an upload without the files that have not arrived. They are named in the report. */
-export const giveUpUpload = (id: string) => post<{ files: number }>(`/jobs/${id}/local/give-up`);
-export const sendChunk = (id: string, fileId: string, index: number, data: Uint8Array) =>
-  api<{ stored: number }>(`/jobs/${id}/local/files/${fileId}/chunks/${index}`, { method: 'PUT', body: data as unknown as BodyInit, headers: { 'Content-Type': 'application/octet-stream' } });
-export const finishLocalFile = (id: string, fileId: string) => post<{ state: 'verified' | 'retry' | 'failed' }>(`/jobs/${id}/local/files/${fileId}/finish`);
+export const giveUpUpload = (id: string, w: string) => api<{ files: number }>(`/jobs/${id}/local/give-up`, { method: 'POST', headers: asWindow(w) });
+export const sendChunk = (id: string, fileId: string, index: number, data: Uint8Array, w: string) =>
+  api<{ stored: number; state?: 'verified' }>(`/jobs/${id}/local/files/${fileId}/chunks/${index}`, { method: 'PUT', body: data as unknown as BodyInit, headers: { 'Content-Type': 'application/octet-stream', ...asWindow(w) } });
+export const finishLocalFile = (id: string, fileId: string, w: string) =>
+  api<{ state: 'verified' | 'retry' | 'failed' }>(`/jobs/${id}/local/files/${fileId}/finish`, { method: 'POST', headers: asWindow(w) });
 
 // ---- Moves in progress and finished ----
 export type MoveRow = {
   id: string; created_at: string | null; status: string; from: string; to: string | null; from_device: boolean;
   files: { pending: number; verified: number; failed: number }; bytes: { pending: number; verified: number; failed: number }; percent: number;
-  needs_approval: number;
+  needs_approval: number; uploading?: boolean;
   copy: BgRun | null;
 };
 export const listMoves = () => api<MoveRow[]>('/moves');
