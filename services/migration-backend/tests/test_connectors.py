@@ -169,6 +169,9 @@ class GraphSim:
             return httpx.Response(200, json={"value": [{"id": "g", "name": "deep.txt", "size": 4, "file": {"hashes": {}}}]})
         if p.endswith(":/content"):
             name = p.split("root:/")[1][:-len(":/content")]
+            if req.method == "PUT":
+                self.files[name] = req.content
+                return httpx.Response(201, json={"name": name.split("/")[-1], "size": len(req.content), "file": {"hashes": {"sha256Hash": H(req.content).upper()}}})
             if "range" not in req.headers:
                 return httpx.Response(302, headers={"Location": "https://download.example/blob/" + name})
         if u.host == "download.example":
@@ -218,3 +221,6 @@ async def test_onedrive_list_read_and_upload_roundtrip():
     r = await up.finish_upload(uid)
     assert r.size == len(big) and r.sha256 == H(big) and sim.files["my folder/big file.bin"] == big
     assert all(not auth for m, url, auth in sim.requests if "upload.example" in url)
+
+    r = await up.finish_upload(await up.start_upload("my folder/empty.txt", 0))
+    assert r.size == 0 and sim.files["my folder/empty.txt"] == b""

@@ -87,3 +87,13 @@ async def test_short_upload_is_refused():
     await d.put(up, 0, b"abc")
     with pytest.raises(ProviderError, match="missing"):
         await d.finish_upload(up)
+
+
+async def test_names_with_emoji_and_control_characters_arrive_unchanged():
+    name = "Trip 😀/नमस्ते \x7f \"é\".txt"
+    fake = FakeDropbox({name: b"hi"})
+    d = Dropbox("TOKEN", httpx.MockTransport(fake.handler))
+    assert await d.read(name, 0, 2) == b"hi"
+    up = await d.start_upload(name, 2)
+    await d.put(up, 0, b"hi")
+    assert (await d.finish_upload(up)).path == name and fake.stored == {"/" + name: b"hi"}

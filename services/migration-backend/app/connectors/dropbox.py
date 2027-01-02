@@ -37,8 +37,8 @@ class ContentHash:
 
 
 def _arg(d: dict) -> str:
-    # Header values must be ASCII: escape everything else as \uXXXX, the way Dropbox documents.
-    return "".join(c if ord(c) < 128 else "\\u%04x" % ord(c) for c in json.dumps(d, ensure_ascii=False))
+    # Header values must be ASCII. json.dumps escapes everything else as \uXXXX, an emoji as two of them; Dropbox wants 0x7F escaped too.
+    return json.dumps(d).replace("\x7f", "\\u007f")
 
 
 class Dropbox:
