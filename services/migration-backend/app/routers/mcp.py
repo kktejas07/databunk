@@ -30,7 +30,7 @@ def _tools():
 
 async def _call(db, user, params):
     name, args = params.get("name"), params.get("arguments") or {}
-    if name not in {t["name"] for t in agent.TOOLS} or not isinstance(args, dict):
+    if not isinstance(name, str) or name not in {t["name"] for t in agent.TOOLS} or not isinstance(args, dict):
         return None
     now_s = time.time()
     recent = await db.agent_calls.count_documents({"user_id": user["_id"], "at": {"$gt": now_s - agent.RATE_WINDOW}})

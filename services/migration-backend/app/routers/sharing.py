@@ -104,10 +104,12 @@ async def _open(share: dict, pin: str, kind: str) -> dict:
     """Checks the PIN (when the link has one), counts failures, then returns the report."""
     db = get_db()
     if share.get("pin_hash"):
-        if share.get("pin_failures", 0) >= MAX_PIN_FAILURES:
+        # Counted before it is checked; the right PIN sets the count back.
+        updated = await db.report_shares.find_one_and_update({"_id": share["_id"], "pin_failures": {"$not": {"$gte": MAX_PIN_FAILURES}}},
+                                                             {"$inc": {"pin_failures": 1}}, return_document=True)
+        if not updated:
             raise HTTPException(423, "This link is locked after too many wrong PINs. Ask the sender for a new link.")
         if not pin or not verify_password(pin, share["pin_hash"]):
-            updated = await db.report_shares.find_one_and_update({"_id": share["_id"]}, {"$inc": {"pin_failures": 1}}, return_document=True)
             failures = updated["pin_failures"]
             await audit.record(db, share["org_id"], f"link:{share['_id']}", "report_share_pin_failed", share["job_id"], {"failures": failures})
             if failures >= MAX_PIN_FAILURES:

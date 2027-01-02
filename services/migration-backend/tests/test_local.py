@@ -164,3 +164,16 @@ async def test_oversized_chunk_refused_before_it_is_read(client, monkeypatch):
     monkeypatch.setattr(settings, "max_chunk_bytes", 1000)
     r = await put(client, owner, job, ids["big.bin"], 0, b"x" * CHUNK)
     assert r.status_code == 413
+
+
+async def test_a_chunk_without_a_length_is_not_read_past_its_size(client):
+    owner, job, ids, _ = await prepare(client, FakeCloud("onedrive"), {"a.bin": b"x" * 10})
+    read = 0
+
+    async def endless():
+        nonlocal read
+        for _ in range(1000):
+            read += 1
+            yield b"x" * 1000
+    r = await put(client, owner, job, ids["a.bin"], 0, endless())
+    assert r.status_code == 413

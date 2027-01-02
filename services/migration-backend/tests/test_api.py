@@ -1,6 +1,7 @@
 import json
 import time
 
+import pytest
 from conftest import (MB, add_device, auth, fake_model, file_entry, final_text, make_job, pair, register,
                       sha, tool_use, upload)
 
@@ -614,6 +615,8 @@ async def test_mcp_calls_are_scoped_audited_and_rate_limited(client):
     assert "created" in ok["content"][0]["text"] and "untrusted_file_metadata" in ok["content"][0]["text"]
     other = (await rpc(client, b, "tools/call", {"name": "get_job_summary", "arguments": {"job_id": job}})).json()["result"]
     assert "not found" in other["content"][0]["text"].lower()          # another organisation sees nothing
+    bad = (await rpc(client, a, "tools/call", {"name": ["x"], "arguments": {}})).json()
+    assert bad["error"]["code"] == -32602
     bad = (await rpc(client, a, "tools/call", {"name": "approve_plan", "arguments": {}})).json()
     assert bad["error"]["code"] == -32602                               # no write tool exists
     actions = [e["action"] async for e in client.database.audit_events.find({})]
@@ -732,3 +735,35 @@ async def test_receiver_publishes_its_address_and_the_sender_reads_it(client):
     assert (await client.get(f"/api/jobs/{job}", headers=auth(token))).json()["receiver_host"] == "192.168.1.20"
     other, _ = await register(client, "b@b.test", "B")
     assert (await client.post(url, headers=auth(other), json={"host": "192.168.1.9"})).status_code == 404
+
+
+async def test_a_pairing_code_goes_to_one_device_only(client, monkeypatch):
+    from app.routers import devices
+    t, _ = await register(client)
+    src, one, two = [await add_device(client, t, n) for n in ("Old", "One", "Two")]
+    p = (await client.post("/api/pairings", headers=auth(t), json={"source_device_id": src})).json()
+    real = devices.get_device
+
+    async def slower(db, org, device):                              # device one claims while device two is being looked up
+        await db.pairings.update_one({"_id": p["pairing_id"]}, {"$set": {"status": "claimed", "target_device_id": one}})
+        return await real(db, org, device)
+    monkeypatch.setattr(devices, "get_device", slower)
+    assert (await client.post("/api/pairings/claim", headers=auth(t), json={"code": p["code"], "target_device_id": two})).status_code == 409
+    assert (await client.database.pairings.find_one({}))["target_device_id"] == one
+
+
+async def test_pin_attempts_are_counted_even_from_an_old_copy_of_the_link(client):
+    from fastapi import HTTPException
+    from app.routers import sharing
+    from app.security import hash_password
+    share = {"_id": "s", "org_id": "o", "job_id": "j", "pin_hash": hash_password("123456"), "views": 0}
+    await client.database.report_shares.insert_one(dict(share))
+    await client.database.reports.insert_one({"_id": "j"})
+    await sharing._open(share, "123456", "html")
+    assert (await client.database.report_shares.find_one({}))["pin_failures"] == 0
+    codes = []
+    for pin in ["000000"] * sharing.MAX_PIN_FAILURES + ["123456"]:
+        with pytest.raises(HTTPException) as e:
+            await sharing._open(share, pin, "html")
+        codes.append(e.value.status_code)
+    assert codes == [403] * (sharing.MAX_PIN_FAILURES - 1) + [423, 423]

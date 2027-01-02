@@ -60,6 +60,10 @@ class OneDrive:
         return check(r, (200, 206)).content
 
     async def start_upload(self, path: str, size: int) -> str:
+        if size == 0:                                # an upload session has no piece to send for an empty file, so it would never be made
+            key = f"empty:{path}"
+            self._sessions[key] = {"size": 0, "buf": bytearray(), "sent": 0, "result": None, "path": path}
+            return key
         r = check(await self._c.post(f"{GRAPH}/me/drive/root:/{_p(path)}:/createUploadSession", headers=self._h,
                                      json={"item": {"@microsoft.graph.conflictBehavior": "replace"}}))
         url = r.json().get("uploadUrl")
@@ -98,6 +102,9 @@ class OneDrive:
             buf = buf[PIECE:]
         if buf:
             await self._send(upload_id, s, buf)
+        if "path" in s:
+            r = await self._c.put(f"{GRAPH}/me/drive/root:/{_p(s['path'])}:/content", content=b"", headers={**self._h, "Content-Type": "application/octet-stream"})
+            s["result"] = check(r, (200, 201)).json()
         item = s["result"]
         if not item:
             raise ProviderError("OneDrive did not confirm the upload")

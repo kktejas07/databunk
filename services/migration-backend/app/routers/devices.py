@@ -111,11 +111,13 @@ async def claim_pairing(body: ClaimIn, user: dict = Depends(can_operate)):
         raise HTTPException(400, "A device cannot pair with itself")
     await get_device(db, user["org_id"], body.target_device_id)
 
-    await db.pairings.update_one(
+    claimed = await db.pairings.update_one(
         {"_id": pairing["_id"], "status": "open"},
         {"$set": {"status": "claimed", "target_device_id": body.target_device_id,
                   "target_public_key": body.public_key, "claimed_at": now().isoformat()}},
     )
+    if not claimed.modified_count:
+        raise HTTPException(409, "Another device used this code first. Make a new code.")
     await audit.record(db, user["org_id"], user["_id"], "pairing_claimed",
                        detail={"pairing_id": pairing["_id"], "target_device_id": body.target_device_id})
     return {

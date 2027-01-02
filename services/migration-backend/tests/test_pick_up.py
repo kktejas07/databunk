@@ -2,6 +2,7 @@
 from conftest import auth, register
 from test_cloud import FakeCloud
 from test_local import CHUNK, FILES, WINDOW, fast, mine, prepare, put, send, sha  # noqa: F401
+from test_team import login
 
 LOCAL = {"source_type": "local", "target_type": "cloud", "cloud_provider": "onedrive", "transport": "cloud", "chunk_size": CHUNK}
 
@@ -69,6 +70,10 @@ async def test_one_window_at_a_time_sends_an_upload(client, monkeypatch):
     for path in (f"local/files/{a}/finish", "local/give-up"):
         assert (await client.post(f"/api/jobs/{job}/{path}", headers=mine(owner, OTHER))).status_code == 423
     assert (await client.post(f"/api/jobs/{job}/local/release", headers=mine(owner, OTHER))).json() == {"released": False}
+    await client.post("/api/org/users", headers=auth(owner), json={"email": "op@a.test", "name": "Op", "role": "operator", "password": "correct-horse-battery"})
+    op, _ = await login(client, "op@a.test")
+    assert (await put(client, op, job, a, 0, data)).status_code == 423                  # the same window name, but another person
+    assert (await client.post(f"/api/jobs/{job}/local/release", headers=mine(op))).json() == {"released": False}
     assert (await send(client, owner, job, a, data))["state"] == "verified"
     assert (await client.post(f"/api/jobs/{job}/local/release", headers=mine(owner))).json() == {"released": True}
     assert (await client.get("/api/moves", headers=auth(owner))).json()[0]["uploading"] is False
