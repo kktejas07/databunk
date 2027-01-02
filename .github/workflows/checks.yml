@@ -39,6 +39,7 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run check:pairing
+      - run: npm run check:names
       - run: npm run export:web
         env: { EXPO_PUBLIC_API_URL: 'http://localhost:8000' }
       - name: The web app's Docker image builds and serves
